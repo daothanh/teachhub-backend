@@ -92,6 +92,67 @@ export class EnrollmentsService {
     return { status: 200, body: toEnrollment(raced!) };
   }
 
+  /** Nhập lô (US-1.5): lớp phải có và chưa lưu trữ (khóa chia sẻ như `enroll`); trả ngày hôm nay của tenant. */
+  async lockOpenClass(
+    tx: Tx,
+    tenantId: string,
+    classId: string,
+  ): Promise<string> {
+    const [cls] = await tx
+      .select({ status: classes.status })
+      .from(classes)
+      .where(and(eq(classes.tenantId, tenantId), eq(classes.id, classId)))
+      .for('share');
+    if (!cls) throw new AppException('NOT_FOUND');
+    if (cls.status === 'archived') throw new AppException('CONFLICT_STALE');
+    return this.today(tx, tenantId);
+  }
+
+  /** Nhập lô: trong `studentIds`, những học viên đang ghi danh mở ở lớp này. */
+  async openStudentIds(
+    tx: Tx,
+    tenantId: string,
+    classId: string,
+    studentIds: string[],
+  ): Promise<Set<string>> {
+    if (!studentIds.length) return new Set();
+    const rows = await tx
+      .select({ id: enrollments.studentId })
+      .from(enrollments)
+      .where(
+        and(
+          eq(enrollments.tenantId, tenantId),
+          eq(enrollments.classId, classId),
+          inArray(enrollments.studentId, studentIds),
+          isNull(enrollments.leftOn),
+        ),
+      );
+    return new Set(rows.map((r) => r.id));
+  }
+
+  /** Nhập lô: ghi danh nhiều học viên (caller đã lọc người đang học lớp này). */
+  async enrollMany(
+    tx: Tx,
+    tenantId: string,
+    classId: string,
+    studentIds: string[],
+    joinedOn: string,
+  ): Promise<void> {
+    if (!studentIds.length) return;
+    await tx
+      .insert(enrollments)
+      .values(
+        studentIds.map((studentId) => ({
+          id: uuidv7(),
+          tenantId,
+          classId,
+          studentId,
+          joinedOn,
+        })),
+      )
+      .onConflictDoNothing();
+  }
+
   /** Chỉ ghi danh chưa rời lớp, học viên `active`/`paused`. */
   async roster(tx: Tx, tenantId: string, classId: string): Promise<Roster> {
     const [cls] = await tx

@@ -7,5 +7,6 @@ import { StudentsController } from './http/students.controller.js';
   imports: [PlanModule],
   controllers: [StudentsController],
   providers: [StudentsService],
+  exports: [StudentsService],
 })
 export class StudentsModule {}

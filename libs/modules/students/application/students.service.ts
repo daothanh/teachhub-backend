@@ -1,6 +1,16 @@
 import { Injectable } from '@nestjs/common';
 import { PlanService } from '@teachhub/modules/subscription';
-import { and, asc, count, eq, inArray, isNull, sql } from 'drizzle-orm';
+import {
+  and,
+  asc,
+  count,
+  desc,
+  eq,
+  inArray,
+  isNull,
+  ne,
+  sql,
+} from 'drizzle-orm';
 import {
   AppException,
   guardianInviteStatus,
@@ -20,6 +30,7 @@ import {
   type Tx,
 } from '@teachhub/db';
 import { planGuardianSync } from '../domain/guardian-sync.js';
+import { identityKey, type CleanImportRow } from '../domain/student-import.js';
 import type {
   CreateStudentRequest,
   Student,
@@ -127,6 +138,76 @@ export class StudentsService {
     if (!row) throw new AppException('CONFLICT_STALE');
     await this.insertGuardians(tx, ctx.tenantId, row.id, plan.toCreate);
     return (await this.hydrate(tx, ctx.tenantId, [row]))[0]!;
+  }
+
+  /**
+   * Nhập lô (US-1.5): tìm hồ sơ có sẵn (không tính học viên đã nghỉ) theo họ tên chuẩn hóa + ngày sinh.
+   * Trả map `identityKey` → id (hồ sơ tạo sớm nhất). Ngoài `StudentsService.create`: không kiểm hạn mức.
+   */
+  async findByIdentity(
+    tx: Tx,
+    tenantId: string,
+    items: { fullName: string; dob: string | null }[],
+  ): Promise<Map<string, string>> {
+    const out = new Map<string, string>();
+    if (!items.length) return out;
+    const names = [...new Set(items.map((i) => i.fullName))];
+    const rows = await tx
+      .select({
+        id: students.id,
+        fullName: students.fullName,
+        dob: students.dob,
+      })
+      .from(students)
+      .where(
+        and(
+          eq(students.tenantId, tenantId),
+          ne(students.status, 'left'),
+          sql`${students.fullNameUnaccent} in (${sql.join(names.map(normalized), sql`, `)})`,
+        ),
+      )
+      .orderBy(desc(students.createdAt), desc(students.id));
+    // Duyệt giảm dần theo thời gian rồi ghi đè → bản tạo sớm nhất thắng.
+    for (const r of rows) out.set(identityKey(r.fullName, r.dob), r.id);
+    return out;
+  }
+
+  /** Nhập lô (US-1.5): tạo nhiều học viên (+ phụ huynh nếu có SĐT) trong tx đã có; caller đã kiểm hạn mức. Trả id theo thứ tự vào. */
+  async createManyForImport(
+    tx: Tx,
+    ctx: { tenantId: string; userId: string },
+    items: CleanImportRow[],
+  ): Promise<string[]> {
+    if (!items.length) return [];
+    const ids = items.map(() => uuidv7());
+    await tx.insert(students).values(
+      items.map((it, i) => ({
+        id: ids[i]!,
+        tenantId: ctx.tenantId,
+        fullName: it.fullName,
+        dob: it.dob,
+        school: it.school,
+        schoolClass: it.schoolClass,
+        note: it.note,
+        createdBy: ctx.userId,
+      })),
+    );
+    const gs = items.flatMap((it, i) =>
+      it.guardian
+        ? [
+            {
+              id: uuidv7(),
+              tenantId: ctx.tenantId,
+              studentId: ids[i]!,
+              fullName: it.guardian.fullName,
+              relation: 'guardian' as const,
+              phone: it.guardian.phone,
+            },
+          ]
+        : [],
+    );
+    if (gs.length) await tx.insert(guardians).values(gs);
+    return ids;
   }
 
   async update(

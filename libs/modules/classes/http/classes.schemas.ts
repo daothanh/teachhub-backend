@@ -522,3 +522,108 @@ export const enrollmentSchema = z
     },
   });
 export type Enrollment = z.infer<typeof enrollmentSchema>;
+
+// Nhập học viên từ file (US-1.5): app tự đọc .xlsx/.csv rồi gửi các dòng lên; lỗi từng dòng trả trong 200, không 422.
+const importText = (description: string) =>
+  z.string().max(2000).nullish().meta({ description });
+
+export const studentImportRowSchema = z
+  .object({
+    row: z.int().min(1).meta({
+      description: 'Số dòng trong file (để app chỉ chỗ lỗi), không trùng nhau',
+    }),
+    fullName: z.string().max(2000).meta({
+      description: 'Có thể rỗng: dòng bị đánh dấu lỗi `REQUIRED`, không 422',
+    }),
+    dob: importText(
+      'Chuỗi thô: nhận dd/mm/yyyy, d/m/yyyy, yyyy-mm-dd; không ở tương lai, năm từ 1950',
+    ),
+    school: importText('Tối đa 120 ký tự'),
+    schoolClass: importText('Tối đa 40 ký tự'),
+    guardianName: importText(
+      'Tối đa 120 ký tự; thiếu mà có SĐT thì dùng "Phụ huynh của <tên>"',
+    ),
+    guardianPhone: importText(
+      'Bỏ khoảng trắng . - ( ); +84/84 thành 0; phải khớp ^0[0-9]{9}$. Có SĐT mới tạo phụ huynh (quan hệ `guardian`)',
+    ),
+    note: importText('Tối đa 1000 ký tự'),
+  })
+  .meta({ id: 'StudentImportRow' });
+
+export const studentImportRequestSchema = z
+  .object({
+    commit: z.boolean().default(false).meta({
+      description:
+        '`false` (mặc định) = chỉ xem trước, không ghi gì; `true` = ghi trong một giao dịch',
+    }),
+    rows: z
+      .array(studentImportRowSchema)
+      .min(1)
+      .max(1000)
+      .refine((rs) => new Set(rs.map((r) => r.row)).size === rs.length, {
+        message: 'Số dòng `row` bị trùng nhau.',
+      }),
+  })
+  .meta({ id: 'StudentImportRequest' });
+export type StudentImportRequest = z.infer<typeof studentImportRequestSchema>;
+
+export const studentImportResultSchema = z
+  .object({
+    committed: z.boolean(),
+    total: z.int(),
+    valid: z.int(),
+    invalid: z.int(),
+    rows: z.array(
+      z.object({
+        row: z.int(),
+        status: z
+          .enum(['new', 'existing', 'already_enrolled', 'invalid'])
+          .meta({
+            description:
+              '`new`: sẽ tạo học viên mới; `existing`: trùng họ tên (không dấu, không phân biệt hoa thường) + ngày sinh với học viên có sẵn (không tính đã nghỉ) → dùng lại hồ sơ, chỉ ghi danh (US-1.4 AC3); `already_enrolled`: hồ sơ có sẵn đã đang học lớp này → bỏ qua; `invalid`: có lỗi',
+          }),
+        errors: z.array(
+          z.object({
+            field: z.enum([
+              'fullName',
+              'dob',
+              'guardianPhone',
+              'school',
+              'schoolClass',
+              'guardianName',
+              'note',
+            ]),
+            code: z.enum([
+              'REQUIRED',
+              'INVALID_DATE',
+              'INVALID_PHONE',
+              'TOO_LONG',
+              'DUPLICATE_IN_FILE',
+            ]),
+            message: z
+              .string()
+              .meta({ description: 'Tiếng Việt, hiển thị cho người dùng' }),
+          }),
+        ),
+        studentId: z.uuid().nullable().meta({
+          description:
+            '`existing`/`already_enrolled`: id hồ sơ có sẵn; `new` sau commit: id vừa tạo; còn lại null',
+        }),
+      }),
+    ),
+    plan: z.object({
+      limit: z.int().nullable().meta({ description: 'null = không giới hạn' }),
+      current: z.int().meta({ description: 'Học sinh đang học hiện có' }),
+      adding: z.int().meta({
+        description:
+          'Số học sinh đang học tăng thêm = số dòng `new` (hồ sơ có sẵn đã được tính từ trước)',
+      }),
+      exceeds: z.boolean(),
+    }),
+    created: z.int().meta({ description: '0 khi xem trước' }),
+    enrolled: z
+      .int()
+      .meta({ description: '`new` + `existing` đã ghi danh; 0 khi xem trước' }),
+  })
+  .meta({ id: 'StudentImportResult' });
+export type StudentImportResult = z.infer<typeof studentImportResultSchema>;
