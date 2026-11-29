@@ -32,6 +32,7 @@ import { Idempotency } from '@teachhub/infra';
 import { RequiresRole } from '@teachhub/modules/identity';
 import { ClassesService } from '../application/classes.service.js';
 import { EnrollmentsService } from '../application/enrollments.service.js';
+import { StudentImportsService } from '../application/student-imports.service.js';
 import {
   type AcknowledgeClassWarningRequest,
   acknowledgeClassWarningRequestSchema,
@@ -51,6 +52,10 @@ import {
   enrollmentSchema,
   type Roster,
   rosterSchema,
+  type StudentImportRequest,
+  studentImportRequestSchema,
+  type StudentImportResult,
+  studentImportResultSchema,
   type UpdateClassRequest,
   updateClassRequestSchema,
 } from './classes.schemas.js';
@@ -69,6 +74,7 @@ export class ClassesController {
     private readonly idem: Idempotency,
     private readonly classes: ClassesService,
     private readonly enrollments: EnrollmentsService,
+    private readonly imports: StudentImportsService,
   ) {}
 
   @Get()
@@ -213,6 +219,38 @@ export class ClassesController {
       this.enrollments.enroll(t, ctx.tenantId!, id, body),
     );
   }
+  @Post(':id/student-imports')
+  @HttpCode(200)
+  @ApiOperation({
+    summary: 'Nhập học viên vào lớp từ file Excel/CSV (US-1.5)',
+    description:
+      'App tự đọc file rồi gửi các dòng (1 đến 1.000). `commit` mặc định `false` = xem trước, không ghi gì: mỗi dòng có `status` (`new`, `existing`, `already_enrolled`, `invalid`) và `errors` tiếng Việt; lỗi từng dòng KHÔNG làm 422. ' +
+      '`commit: true`: còn dòng `invalid` → 422 `VALIDATION_FAILED` (không ghi gì; app bỏ hoặc sửa dòng lỗi rồi gửi lại); vượt hạn mức gói → 402 `PLAN_LIMIT_EXCEEDED`; lớp đã lưu trữ → 409 `CONFLICT_STALE`. ' +
+      'Ghi trong một giao dịch: tạo học viên `new` (kèm phụ huynh nếu có SĐT), dùng lại hồ sơ `existing` (US-1.4 AC3), ghi danh cả hai vào lớp. Gửi lại cùng `Idempotency-Key` → phát lại kết quả. ' +
+      'Lỗi cấp request (422): `rows` rỗng hoặc quá 1.000, `row` trùng nhau, sai kiểu dữ liệu.',
+  })
+  @ApiOkResponse({ standardSchema: studentImportResultSchema })
+  @ApiIdempotencyKey()
+  @ApiErrors('VALIDATION_FAILED', 'NOT_FOUND', 'CONFLICT_STALE')
+  @ApiPlanLimitExceeded()
+  importStudents(
+    @Ctx() ctx: RequestContext,
+    @Req() req: FastifyRequest,
+    @Res({ passthrough: true }) reply: FastifyReply,
+    @Param('id', { schema: idParam }) id: string,
+    @Body({ schema: studentImportRequestSchema }) body: StudentImportRequest,
+  ): Promise<StudentImportResult> {
+    return this.idem.run(req, reply, ctx, async (t) => ({
+      status: 200,
+      body: await this.imports.run(
+        t,
+        { tenantId: ctx.tenantId!, userId: ctx.userId! },
+        id,
+        body,
+      ),
+    }));
+  }
+
   // Hợp đồng Sprint 8 (S7-CT-01), thân hàm ở task backend `compliance`. US-9.3 AC3 (cảnh báo, không chặn).
   @Post(':id/warning-acknowledgements')
   @HttpCode(204)

@@ -3123,6 +3123,125 @@
         ]
       }
     },
+    "/v1/classes/{id}/student-imports": {
+      "post": {
+        "description": "App tự đọc file rồi gửi các dòng (1 đến 1.000). `commit` mặc định `false` = xem trước, không ghi gì: mỗi dòng có `status` (`new`, `existing`, `already_enrolled`, `invalid`) và `errors` tiếng Việt; lỗi từng dòng KHÔNG làm 422. `commit: true`: còn dòng `invalid` → 422 `VALIDATION_FAILED` (không ghi gì; app bỏ hoặc sửa dòng lỗi rồi gửi lại); vượt hạn mức gói → 402 `PLAN_LIMIT_EXCEEDED`; lớp đã lưu trữ → 409 `CONFLICT_STALE`. Ghi trong một giao dịch: tạo học viên `new` (kèm phụ huynh nếu có SĐT), dùng lại hồ sơ `existing` (US-1.4 AC3), ghi danh cả hai vào lớp. Gửi lại cùng `Idempotency-Key` → phát lại kết quả. Lỗi cấp request (422): `rows` rỗng hoặc quá 1.000, `row` trùng nhau, sai kiểu dữ liệu.",
+        "operationId": "classes_importStudents",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "description": "UUID, giữ nguyên khi thử lại hoặc phát lại từ outbox",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StudentImportRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StudentImportResult"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "UNAUTHENTICATED, TOKEN_EXPIRED",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "402": {
+            "description": "PLAN_LIMIT_EXCEEDED",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PlanLimitErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "FORBIDDEN",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "NOT_FOUND",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "CONFLICT_STALE\n\nIDEMPOTENCY_IN_PROGRESS",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "VALIDATION_FAILED\n\nIDEMPOTENCY_KEY_REUSED",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Nhập học viên vào lớp từ file Excel/CSV (US-1.5)",
+        "tags": [
+          "classes"
+        ]
+      }
+    },
     "/v1/classes/{id}/warning-acknowledgements": {
       "post": {
         "description": "Lớp đã được tạo kèm `warnings` (không chặn); lời gọi này ghi xác nhận vào nhật ký (`acknowledgements`, `kind = class_warning`, `entity_id` = lớp, người xác nhận). Gọi lại cùng `code` vẫn 204 (không ghi trùng). `code` không nằm trong `warnings` hiện có của lớp → 422 `VALIDATION_FAILED`. Lớp của tenant khác → 404 `NOT_FOUND`.",
@@ -13106,6 +13225,256 @@
           "studentId": "019b2c4f-0001-7b30-8c01-000000000001",
           "joinedOn": "2026-12-14"
         }
+      },
+      "StudentImportRequest": {
+        "type": "object",
+        "properties": {
+          "commit": {
+            "default": false,
+            "description": "`false` (mặc định) = chỉ xem trước, không ghi gì; `true` = ghi trong một giao dịch",
+            "type": "boolean"
+          },
+          "rows": {
+            "minItems": 1,
+            "maxItems": 1000,
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/StudentImportRow"
+            }
+          }
+        },
+        "required": [
+          "rows"
+        ]
+      },
+      "StudentImportRow": {
+        "type": "object",
+        "properties": {
+          "row": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9007199254740991,
+            "description": "Số dòng trong file (để app chỉ chỗ lỗi), không trùng nhau"
+          },
+          "fullName": {
+            "type": "string",
+            "maxLength": 2000,
+            "description": "Có thể rỗng: dòng bị đánh dấu lỗi `REQUIRED`, không 422"
+          },
+          "dob": {
+            "description": "Chuỗi thô: nhận dd/mm/yyyy, d/m/yyyy, yyyy-mm-dd; không ở tương lai, năm từ 1950",
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 2000
+          },
+          "school": {
+            "description": "Tối đa 120 ký tự",
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 2000
+          },
+          "schoolClass": {
+            "description": "Tối đa 40 ký tự",
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 2000
+          },
+          "guardianName": {
+            "description": "Tối đa 120 ký tự; thiếu mà có SĐT thì dùng \"Phụ huynh của <tên>\"",
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 2000
+          },
+          "guardianPhone": {
+            "description": "Bỏ khoảng trắng . - ( ); +84/84 thành 0; phải khớp ^0[0-9]{9}$. Có SĐT mới tạo phụ huynh (quan hệ `guardian`)",
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 2000
+          },
+          "note": {
+            "description": "Tối đa 1000 ký tự",
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 2000
+          }
+        },
+        "required": [
+          "row",
+          "fullName"
+        ]
+      },
+      "StudentImportResult": {
+        "type": "object",
+        "properties": {
+          "committed": {
+            "type": "boolean"
+          },
+          "total": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
+          "valid": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
+          "invalid": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
+          "rows": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "row": {
+                  "type": "integer",
+                  "minimum": -9007199254740991,
+                  "maximum": 9007199254740991
+                },
+                "status": {
+                  "type": "string",
+                  "enum": [
+                    "new",
+                    "existing",
+                    "already_enrolled",
+                    "invalid"
+                  ],
+                  "description": "`new`: sẽ tạo học viên mới; `existing`: trùng họ tên (không dấu, không phân biệt hoa thường) + ngày sinh với học viên có sẵn (không tính đã nghỉ) → dùng lại hồ sơ, chỉ ghi danh (US-1.4 AC3); `already_enrolled`: hồ sơ có sẵn đã đang học lớp này → bỏ qua; `invalid`: có lỗi"
+                },
+                "errors": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "field": {
+                        "type": "string",
+                        "enum": [
+                          "fullName",
+                          "dob",
+                          "guardianPhone",
+                          "school",
+                          "schoolClass",
+                          "guardianName",
+                          "note"
+                        ]
+                      },
+                      "code": {
+                        "type": "string",
+                        "enum": [
+                          "REQUIRED",
+                          "INVALID_DATE",
+                          "INVALID_PHONE",
+                          "TOO_LONG",
+                          "DUPLICATE_IN_FILE"
+                        ]
+                      },
+                      "message": {
+                        "type": "string",
+                        "description": "Tiếng Việt, hiển thị cho người dùng"
+                      }
+                    },
+                    "required": [
+                      "field",
+                      "code",
+                      "message"
+                    ],
+                    "additionalProperties": false
+                  }
+                },
+                "studentId": {
+                  "description": "`existing`/`already_enrolled`: id hồ sơ có sẵn; `new` sau commit: id vừa tạo; còn lại null",
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "format": "uuid",
+                  "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                }
+              },
+              "required": [
+                "row",
+                "status",
+                "errors",
+                "studentId"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "plan": {
+            "type": "object",
+            "properties": {
+              "limit": {
+                "description": "null = không giới hạn",
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "current": {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991,
+                "description": "Học sinh đang học hiện có"
+              },
+              "adding": {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991,
+                "description": "Số học sinh đang học tăng thêm = số dòng `new` (hồ sơ có sẵn đã được tính từ trước)"
+              },
+              "exceeds": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "limit",
+              "current",
+              "adding",
+              "exceeds"
+            ],
+            "additionalProperties": false
+          },
+          "created": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991,
+            "description": "0 khi xem trước"
+          },
+          "enrolled": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991,
+            "description": "`new` + `existing` đã ghi danh; 0 khi xem trước"
+          }
+        },
+        "required": [
+          "committed",
+          "total",
+          "valid",
+          "invalid",
+          "rows",
+          "plan",
+          "created",
+          "enrolled"
+        ],
+        "additionalProperties": false
       },
       "AcknowledgeClassWarningRequest": {
         "type": "object",

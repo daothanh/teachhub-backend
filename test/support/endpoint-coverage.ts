@@ -105,6 +105,10 @@ export const ENDPOINT_COVERAGE: Record<string, CrossCoverage> = {
     file: 'enrollments.e2e-spec.ts',
     test: 'studentId của tenant khác trả cùng mã và nội dung với studentId không tồn tại; không ghi danh chéo tenant',
   },
+  'POST /v1/classes/{id}/student-imports': {
+    file: 'student-imports.e2e-spec.ts',
+    test: 'tenant B không xem trước/nhập vào lớp của A (404), không đọc được hồ sơ của A',
+  },
   'GET /v1/students': {
     file: 'students.e2e-spec.ts',
     test: 'tenant B không sửa học viên của A (404) và không thấy trong danh sách/tìm kiếm',
