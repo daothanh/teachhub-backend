@@ -324,7 +324,11 @@ describe('nhắc lịch trước buổi và bản tin tuần', () => {
           `insert into attendance (id, tenant_id, session_id, student_id, status, client_updated_at) values ($1, $2, $3, $4, $5, now())`,
           [randomUUID(), A.tenantId, sid, st.id, status],
         );
-      // Hóa đơn đã phát hành 300.000 đ còn nợ.
+      // Hóa đơn đã phát hành 300.000 đ còn nợ (phát hành cần tài khoản nhận tiền).
+      await q(
+        `insert into payout_accounts (id, tenant_id, bank_bin, account_no, account_name, is_primary) values ($1, $2, '970436', '0011223344', 'GV', true)`,
+        [randomUUID(), A.tenantId],
+      );
       const periodId = randomUUID();
       const invoiceId = randomUUID();
       await q(
