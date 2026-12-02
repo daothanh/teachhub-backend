@@ -20,7 +20,9 @@ FROM node:24-alpine AS runtime
 ENV NODE_ENV=production
 WORKDIR /app
 # Chỉ cần `node` lúc chạy: gỡ npm/corepack/yarn đi kèm image gốc (mang dependency có CVE, Trivy chặn).
-RUN rm -rf /usr/local/lib/node_modules /usr/local/bin/npm /usr/local/bin/npx /usr/local/bin/corepack /opt/yarn* /usr/local/bin/yarn*
+# `apk upgrade`: lấy bản vá gói hệ thống (busybox…) ra sau khi image node:24-alpine được dựng.
+RUN rm -rf /usr/local/lib/node_modules /usr/local/bin/npm /usr/local/bin/npx /usr/local/bin/corepack /opt/yarn* /usr/local/bin/yarn* \
+ && apk upgrade --no-cache
 COPY package.json ./
 COPY --from=prod-deps /app/node_modules ./node_modules
 COPY --from=build /app/dist ./dist
