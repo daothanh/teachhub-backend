@@ -2721,6 +2721,25 @@
                       }
                     },
                     "additionalProperties": false
+                  },
+                  "reminderMinutes": {
+                    "description": "Nhắc giáo viên và học sinh trước buổi học (phút); `null` = tắt. Đổi áp dụng từ lượt nhắc kế tiếp",
+                    "example": 60,
+                    "type": [
+                      "number",
+                      "null"
+                    ],
+                    "enum": [
+                      15,
+                      30,
+                      60,
+                      120,
+                      null
+                    ]
+                  },
+                  "weeklyDigest": {
+                    "type": "boolean",
+                    "description": "Gửi bản tin tuần cho phụ huynh lúc 19:00 Chủ nhật (US-6.4); học viên không có buổi nào trong tuần thì không gửi"
                   }
                 },
                 "example": {
@@ -12244,6 +12263,8 @@
                 "dunning": true,
                 "schedule": true
               },
+              "reminderMinutes": 60,
+              "weeklyDigest": true,
               "createdAt": "2026-12-14T09:30:00+07:00"
             }
           ],
@@ -12367,6 +12388,25 @@
           "notificationSettings": {
             "$ref": "#/components/schemas/ClassNotificationSettings"
           },
+          "reminderMinutes": {
+            "description": "Nhắc giáo viên và học sinh trước buổi học (phút); `null` = tắt. Đổi áp dụng từ lượt nhắc kế tiếp",
+            "example": 60,
+            "type": [
+              "number",
+              "null"
+            ],
+            "enum": [
+              15,
+              30,
+              60,
+              120,
+              null
+            ]
+          },
+          "weeklyDigest": {
+            "type": "boolean",
+            "description": "Gửi bản tin tuần cho phụ huynh lúc 19:00 Chủ nhật (US-6.4); học viên không có buổi nào trong tuần thì không gửi"
+          },
           "createdAt": {
             "type": "string",
             "format": "date-time",
@@ -12390,6 +12430,8 @@
           "feeRules",
           "scheduleRules",
           "notificationSettings",
+          "reminderMinutes",
+          "weeklyDigest",
           "createdAt"
         ],
         "additionalProperties": false,
@@ -12435,6 +12477,8 @@
             "dunning": true,
             "schedule": true
           },
+          "reminderMinutes": 60,
+          "weeklyDigest": true,
           "createdAt": "2026-12-14T09:30:00+07:00"
         }
       },
@@ -12686,6 +12730,25 @@
           "notificationSettings": {
             "$ref": "#/components/schemas/ClassNotificationSettings"
           },
+          "reminderMinutes": {
+            "description": "Nhắc giáo viên và học sinh trước buổi học (phút); `null` = tắt. Đổi áp dụng từ lượt nhắc kế tiếp",
+            "example": 60,
+            "type": [
+              "number",
+              "null"
+            ],
+            "enum": [
+              15,
+              30,
+              60,
+              120,
+              null
+            ]
+          },
+          "weeklyDigest": {
+            "type": "boolean",
+            "description": "Gửi bản tin tuần cho phụ huynh lúc 19:00 Chủ nhật (US-6.4); học viên không có buổi nào trong tuần thì không gửi"
+          },
           "createdAt": {
             "type": "string",
             "format": "date-time",
@@ -12730,6 +12793,8 @@
           "feeRules",
           "scheduleRules",
           "notificationSettings",
+          "reminderMinutes",
+          "weeklyDigest",
           "createdAt",
           "warnings"
         ],
@@ -12776,6 +12841,8 @@
             "dunning": true,
             "schedule": true
           },
+          "reminderMinutes": 60,
+          "weeklyDigest": true,
           "createdAt": "2026-12-14T09:30:00+07:00",
           "warnings": []
         }

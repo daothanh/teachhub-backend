@@ -1,5 +1,6 @@
 import {
   bigint,
+  boolean,
   check,
   date,
   foreignKey,
@@ -18,7 +19,8 @@ import { branches, tenants } from './tenancy.js';
 // Lớp (Technical Spec §4.4). RLS của các bảng Sprint 2 cho mọi vai trò nhân sự của tenant (`staff_tenant_ids()`);
 // quyền theo vai trò (hiện chỉ `tenant_owner`) nằm ở guard, không ở RLS. RLS, trigger updated_at/audit viết tay cuối file migration classes.
 // Học phí (S5-BE-01): fee_type + fee_amount cùng có hoặc cùng null; fee_rules null = mặc định của calculator.
-// notification_settings (US-6.2): 6 loại thông báo bật/tắt theo lớp, thiếu khóa coi như bật. Chưa có subject_kind: thêm ở sprint sau (US-9.3).
+// notification_settings (US-6.2): 6 loại thông báo bật/tắt theo lớp, thiếu khóa coi như bật.
+// reminder_minutes (US-2.5): nhắc trước buổi 15/30/60/120 phút, null = tắt. weekly_digest (US-6.4): gửi bản tin tuần cho phụ huynh. Chưa có subject_kind: thêm ở sprint sau (US-9.3).
 
 export const classes = pgTable(
   'classes',
@@ -45,6 +47,8 @@ export const classes = pgTable(
       .default(
         sql`'{"absence":true,"grade":true,"homework":true,"invoice":true,"dunning":true,"schedule":true}'::jsonb`,
       ),
+    reminderMinutes: integer().default(60),
+    weeklyDigest: boolean().notNull().default(true),
     archivedAt: timestamp({ withTimezone: true }),
     createdBy: uuid(),
     createdAt: timestamp({ withTimezone: true }).notNull().defaultNow(),
@@ -81,6 +85,10 @@ export const classes = pgTable(
     check(
       'classes_capacity_check',
       sql`${t.capacity} is null or ${t.capacity} > 0`,
+    ),
+    check(
+      'classes_reminder_minutes_check',
+      sql`${t.reminderMinutes} is null or ${t.reminderMinutes} in (15, 30, 60, 120)`,
     ),
     check(
       'classes_end_date_check',

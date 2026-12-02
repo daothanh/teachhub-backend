@@ -83,6 +83,21 @@ export const classNotificationSettingsSchema = z
     },
   });
 
+/** Nhắc trước buổi (US-2.5): chỉ các mốc của sheet [T06h]; `null` = tắt. */
+export const reminderMinutesSchema = z
+  .literal([15, 30, 60, 120])
+  .nullable()
+  .meta({
+    description:
+      'Nhắc giáo viên và học sinh trước buổi học (phút); `null` = tắt. Đổi áp dụng từ lượt nhắc kế tiếp',
+    example: 60,
+  });
+
+const weeklyDigestSchema = z.boolean().meta({
+  description:
+    'Gửi bản tin tuần cho phụ huynh lúc 19:00 Chủ nhật (US-6.4); học viên không có buổi nào trong tuần thì không gửi',
+});
+
 type ClassDates = { startDate?: string; endDate?: string | null };
 
 const endAfterStart = (v: ClassDates, ctx: z.RefinementCtx) => {
@@ -147,6 +162,8 @@ export const updateClassRequestSchema = classFields
         description:
           'Chỉ gửi khóa đổi, server gộp với giá trị đã lưu; khóa lạ → 422 `VALIDATION_FAILED`',
       }),
+    reminderMinutes: reminderMinutesSchema.optional(),
+    weeklyDigest: weeklyDigestSchema.optional(),
   })
   .superRefine((v, ctx) => {
     endAfterStart(v, ctx);
@@ -228,6 +245,8 @@ const classExample = {
     dunning: true,
     schedule: true,
   },
+  reminderMinutes: 60,
+  weeklyDigest: true,
   createdAt: '2026-12-14T09:30:00+07:00',
 };
 
@@ -254,6 +273,8 @@ export const classSchema = z
     }),
     scheduleRules: z.array(scheduleRuleSchema),
     notificationSettings: classNotificationSettingsSchema,
+    reminderMinutes: reminderMinutesSchema,
+    weeklyDigest: weeklyDigestSchema,
     createdAt: z.iso.datetime({ offset: true }),
   })
   .meta({ id: 'Class', example: classExample });

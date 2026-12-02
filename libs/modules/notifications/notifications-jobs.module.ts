@@ -11,6 +11,8 @@ import { TaxThresholdNotifier } from './application/tax-threshold-notifier.servi
 import { SubscriptionNotifier } from './application/subscription-notifier.service.js';
 import { DeferredPushJob } from './application/deferred-push.job.js';
 import { PurgeStaleDevicesJob } from './application/devices.service.js';
+import { SessionReminderJob } from './application/session-reminder.job.js';
+import { WeeklyDigestJob } from './application/weekly-digest.job.js';
 
 /** Phần không có controller của module notifications cho `worker` dùng (job nền, báo vắng). */
 @Module({
@@ -18,6 +20,8 @@ import { PurgeStaleDevicesJob } from './application/devices.service.js';
   providers: [
     PurgeStaleDevicesJob,
     DeferredPushJob,
+    SessionReminderJob,
+    WeeklyDigestJob,
     AbsenceNotifier,
     AbsenceReportedNotifier,
     BillingReadyNotifier,
@@ -31,6 +35,8 @@ import { PurgeStaleDevicesJob } from './application/devices.service.js';
   exports: [
     PurgeStaleDevicesJob,
     DeferredPushJob,
+    SessionReminderJob,
+    WeeklyDigestJob,
     AbsenceNotifier,
     AbsenceReportedNotifier,
     BillingReadyNotifier,

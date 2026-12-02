@@ -19,7 +19,9 @@ export type PushType =
   | 'subscription_expiring'
   | 'subscription_activated'
   | 'tax_threshold_alert'
-  | 'schedule_changed';
+  | 'schedule_changed'
+  | 'session_reminder'
+  | 'weekly_digest';
 
 const OPEN = 'Mở DayHoc để xem.';
 
@@ -91,6 +93,16 @@ export const PUSH_COPY: Record<PushType, PushCopy> = {
   schedule_changed: {
     title: 'Lịch học thay đổi',
     body: `Lịch học có thay đổi. ${OPEN}`,
+    channelId: 'general',
+  },
+  session_reminder: {
+    title: 'Sắp đến giờ học',
+    body: `Buổi học sắp bắt đầu. ${OPEN}`,
+    channelId: 'general',
+  },
+  weekly_digest: {
+    title: 'Bản tin học tập tuần này',
+    body: `Bản tin tuần của con đã sẵn sàng. ${OPEN}`,
     channelId: 'general',
   },
 };

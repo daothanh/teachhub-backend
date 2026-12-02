@@ -302,6 +302,13 @@
       "when": 1795878868601,
       "tag": "0042_notifications_deferred_idx",
       "breakpoints": true
+    },
+    {
+      "idx": 43,
+      "version": "7",
+      "when": 1796209332658,
+      "tag": "0043_classes_reminder_digest",
+      "breakpoints": true
     }
   ]
 }
