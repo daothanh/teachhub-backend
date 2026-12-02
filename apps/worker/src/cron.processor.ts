@@ -31,9 +31,13 @@ import {
 } from '@teachhub/modules/files';
 import {
   DeferredPushJob,
+  JOB_DIGEST_WEEKLY,
   JOB_NOTIFY_DEFERRED_PUSH,
   JOB_PURGE_STALE_DEVICES,
+  JOB_SCHEDULE_REMINDERS,
   PurgeStaleDevicesJob,
+  SessionReminderJob,
+  WeeklyDigestJob,
 } from '@teachhub/modules/notifications';
 import {
   JOB_SUBSCRIPTION_LIFECYCLE,
@@ -63,6 +67,8 @@ export class CronProcessor
     private readonly purge: PurgeIdempotencyKeysJob,
     private readonly purgeDevices: PurgeStaleDevicesJob,
     private readonly deferredPush: DeferredPushJob,
+    private readonly reminders: SessionReminderJob,
+    private readonly weeklyDigest: WeeklyDigestJob,
     private readonly lifecycle: SubscriptionLifecycleJob,
     private readonly taxThreshold: TaxThresholdJob,
     private readonly purgeFiles: PurgePendingFilesJob,
@@ -127,6 +133,18 @@ export class CronProcessor
       { pattern: '*/5 * * * *', tz: TZ },
       { name: JOB_NOTIFY_DEFERRED_PUSH, opts },
     );
+    // Mỗi 5 phút: nhắc buổi sắp bắt đầu theo `classes.reminder_minutes` (US-2.5).
+    await this.queue.upsertJobScheduler(
+      JOB_SCHEDULE_REMINDERS,
+      { pattern: '*/5 * * * *', tz: TZ },
+      { name: JOB_SCHEDULE_REMINDERS, opts },
+    );
+    // 19:00 Chủ nhật: bản tin tuần cho phụ huynh (US-6.4).
+    await this.queue.upsertJobScheduler(
+      JOB_DIGEST_WEEKLY,
+      { pattern: '0 19 * * 0', tz: TZ },
+      { name: JOB_DIGEST_WEEKLY, opts },
+    );
     await this.queue.upsertJobScheduler(
       JOB_PURGE_PENDING_FILES,
       { pattern: '0 4 * * *', tz: TZ },
@@ -168,6 +186,12 @@ export class CronProcessor
         return this.purgeDevices.run();
       case JOB_NOTIFY_DEFERRED_PUSH:
         return this.deferredPush.run();
+      case JOB_SCHEDULE_REMINDERS:
+        // Giờ chạy thật: lần thử lại muộn không nhắc buổi đã bắt đầu.
+        return this.reminders.run(new Date());
+      case JOB_DIGEST_WEEKLY:
+        // Mốc cố định qua các lần thử lại: cùng một tuần, cùng khóa chống trùng.
+        return this.weeklyDigest.run(new Date(job.timestamp));
       case JOB_PURGE_PENDING_FILES:
         return this.purgeFiles.run();
       case JOB_ENSURE_AUDIT_PARTITIONS:
