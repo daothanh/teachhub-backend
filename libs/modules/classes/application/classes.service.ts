@@ -382,6 +382,8 @@ export class ClassesService {
       ),
       scheduleRules: rules.get(r.id) ?? [],
       notificationSettings: mergeNotificationSettings(r.notificationSettings),
+      reminderMinutes: r.reminderMinutes as Class['reminderMinutes'],
+      weeklyDigest: r.weeklyDigest,
       createdAt: r.createdAt.toISOString(),
     }));
   }

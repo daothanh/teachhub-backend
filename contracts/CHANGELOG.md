@@ -2,6 +2,13 @@
 
 `contracts/openapi.json` sinh từ schema zod bằng `pnpm openapi:gen`; file này ghi endpoint thêm mới theo sprint. Chỉ thêm, không đổi endpoint cũ (CI chặn bằng `oasdiff`).
 
+## Nhắc lịch trước buổi + bản tin tuần (US-2.5, US-6.4; chỉ thêm, không có thay đổi phá vỡ)
+
+- `Class` (mọi endpoint trả `Class`): thêm `reminderMinutes: 15|30|60|120|null` (null = tắt; lớp cũ và lớp mới mặc định `60`) và `weeklyDigest: boolean` (mặc định `true`), luôn có mặt. `PATCH /classes/{id}` nhận cả hai; giá trị khác 15/30/60/120 → 422 `VALIDATION_FAILED`. Migration `0043_classes_reminder_digest` (thêm index một phần `sessions_planned_starts_idx` cho job nhắc).
+- Job `schedule.reminders` (mỗi 5 phút): buổi `planned` của lớp đang mở, bắt đầu trong `reminderMinutes` phút tới → thông báo `session_reminder` cho chủ tenant và tài khoản học sinh đang học lớp (payload `{ sessionId, classId, className, startsAt, minutesBefore }`). Đổi mốc nhắc áp dụng từ lượt quét kế tiếp; buổi hủy không nhắc; buổi dời có lượt nhắc mới theo giờ mới. Trong giờ yên lặng thì bỏ lượt, hết khung mà buổi chưa bắt đầu thì nhắc.
+- Job `digest.weekly` (19:00 Chủ nhật): thông báo `weekly_digest` cho phụ huynh, mỗi con một bản (payload `{ studentId, studentName, weekStart, weekEnd, sessionsTotal, sessionsPresent, debtAmount }`; `sessionsPresent` gồm có mặt và muộn; `debtAmount` là tổng còn nợ của hóa đơn đã phát hành). Chỉ tính lớp bật `weeklyDigest`; con không có buổi nào trong tuần thì không gửi. Bài tập, điểm, nhận xét chưa có (chưa có module).
+- Hai loại thông báo mới chưa khai vào `oneOf` của `Notification`, như ngoại lệ `oasdiff` đã chốt; client bỏ qua `type` lạ. Push chữ chung, không tên con hay số tiền.
+
 ## Bật/tắt thông báo theo lớp + giờ yên lặng (US-6.2, US-6.5; chỉ thêm, không có thay đổi phá vỡ; diff `openapi.json` chỉ có dòng thêm)
 
 - `Class` (`GET /classes`, `GET /classes/{id}`, `POST /classes`, `PATCH /classes/{id}`, `POST /classes/{id}/archive`): thêm `notificationSettings` `{ absence, grade, homework, invoice, dunning, schedule }` (6 boolean, luôn có mặt; lớp cũ và lớp mới đều bật hết). `PATCH /classes/{id}` nhận `notificationSettings` MỘT PHẦN: chỉ gửi khóa đổi, server gộp với giá trị đã lưu; khóa lạ → 422 `VALIDATION_FAILED`. Quyền như sửa lớp (migration `0041_classes_notification_settings`).

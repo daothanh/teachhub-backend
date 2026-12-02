@@ -114,6 +114,10 @@ export const sessions = pgTable(
     unique('sessions_tenant_id_id_uq').on(t.tenantId, t.id),
     index('sessions_tenant_date_idx').on(t.tenantId, t.sessionDate, t.startsAt),
     index('sessions_class_date_idx').on(t.classId, t.sessionDate),
+    // Job `schedule.reminders` (US-2.5) quét buổi sắp bắt đầu của mọi tenant mỗi 5 phút.
+    index('sessions_planned_starts_idx')
+      .on(t.startsAt)
+      .where(sql`${t.status} = 'planned'`),
     check(
       'sessions_status_check',
       sql`${t.status} in ('planned', 'taught', 'cancelled')`,
