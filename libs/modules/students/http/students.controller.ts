@@ -39,6 +39,8 @@ import {
   studentListQuerySchema,
   type StudentPage,
   studentPageSchema,
+  type StudentProfile,
+  studentProfileSchema,
   studentSchema,
   type UpdateStudentRequest,
   updateStudentRequestSchema,
@@ -72,6 +74,24 @@ export class StudentsController {
     @Query({ schema: studentListQuerySchema }) query: StudentListQuery,
   ): Promise<StudentPage> {
     return this.tx.run(ctx, (t) => this.students.list(t, ctx.tenantId!, query));
+  }
+
+  @Get(':id')
+  @ApiOperation({
+    summary: 'Hồ sơ học sinh tổng hợp (US-1.4, US-1.7)',
+    description:
+      'Thông tin học viên + phụ huynh, ghi danh kèm học phí của lớp và mức riêng, lịch sử trạng thái, công nợ. ' +
+      'Học viên của tenant khác hoặc không tồn tại → 404 `NOT_FOUND`.',
+  })
+  @ApiOkResponse({ standardSchema: studentProfileSchema })
+  @ApiErrors('VALIDATION_FAILED', 'NOT_FOUND')
+  profile(
+    @Ctx() ctx: RequestContext,
+    @Param('id', { schema: idParam }) id: string,
+  ): Promise<StudentProfile> {
+    return this.tx.run(ctx, (t) =>
+      this.students.profile(t, ctx.tenantId!, id),
+    );
   }
 
   @Post()

@@ -1,5 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import { PlanService } from '@teachhub/modules/subscription';
+import { ReceivablesService } from '@teachhub/modules/billing';
 import {
   and,
   asc,
@@ -22,10 +23,12 @@ import {
   uuidv7,
 } from '@teachhub/core';
 import {
+  classes,
   enrollments,
   guardians,
   invites,
   latestInvitesByGuardian,
+  studentStatusHistory,
   students,
   type Tx,
 } from '@teachhub/db';
@@ -34,6 +37,8 @@ import { identityKey, type CleanImportRow } from '../domain/student-import.js';
 import type {
   CreateStudentRequest,
   Student,
+  StudentProfile,
+  StudentProfileEnrollment,
   UpdateStudentRequest,
 } from '../http/students.schemas.js';
 
@@ -45,13 +50,23 @@ const MAX_CANDIDATES = 5;
 const normalized = (v: string) => sql`lower(app_private.f_unaccent(${v}))`;
 const escapeLike = (v: string) => v.replace(/[\\%_]/g, '\\$&');
 
+/** Mức học phí riêng của học viên trong `enrollments.fee_override` (jsonb); null khi kế thừa lớp hoặc không phải số nguyên. */
+const feeOverrideAmount = (v: unknown): number | null => {
+  if (typeof v !== 'object' || v === null || !('feeAmount' in v)) return null;
+  const amount = (v as { feeAmount?: unknown }).feeAmount;
+  return typeof amount === 'number' && Number.isInteger(amount) ? amount : null;
+};
+
 /**
  * Học viên của tenant (US-1.4). Không log họ tên, SĐT, body guardians; mọi truy vấn lọc `tenant_id` tường minh
  * (RLS là lớp thứ hai).
  */
 @Injectable()
 export class StudentsService {
-  constructor(private readonly planService: PlanService) {}
+  constructor(
+    private readonly planService: PlanService,
+    private readonly receivables: ReceivablesService,
+  ) {}
 
   async list(
     tx: Tx,
@@ -305,6 +320,109 @@ export class StudentsService {
           .returning()
       : [cur];
     return (await this.hydrate(tx, tenantId, [row!]))[0]!;
+  }
+
+  /**
+   * Hồ sơ học sinh tổng hợp (US-1.4, US-1.7): thông tin + phụ huynh, ghi danh kèm học phí riêng, lịch sử trạng thái,
+   * công nợ (tái dùng `ReceivablesService.history`). Học viên của tenant khác → 404.
+   */
+  async profile(
+    tx: Tx,
+    tenantId: string,
+    id: string,
+  ): Promise<StudentProfile> {
+    const [row] = await tx
+      .select()
+      .from(students)
+      .where(and(eq(students.tenantId, tenantId), eq(students.id, id)));
+    if (!row) throw new AppException('NOT_FOUND');
+
+    const [{ guardians: gs }, enrollmentRows, statusRows, receivables] =
+      await Promise.all([
+        this.hydrate(tx, tenantId, [row]).then(([s]) => s!),
+        tx
+          .select({
+            enrollmentId: enrollments.id,
+            classId: classes.id,
+            className: classes.name,
+            subject: classes.subject,
+            mode: classes.mode,
+            classStatus: classes.status,
+            joinedOn: enrollments.joinedOn,
+            leftOn: enrollments.leftOn,
+            dunningEnabled: enrollments.dunningEnabled,
+            feeType: classes.feeType,
+            classFeeAmount: classes.feeAmount,
+            feeOverride: enrollments.feeOverride,
+          })
+          .from(enrollments)
+          .innerJoin(
+            classes,
+            and(
+              eq(classes.tenantId, enrollments.tenantId),
+              eq(classes.id, enrollments.classId),
+            ),
+          )
+          .where(
+            and(
+              eq(enrollments.tenantId, tenantId),
+              eq(enrollments.studentId, id),
+            ),
+          )
+          .orderBy(desc(enrollments.joinedOn), desc(enrollments.id)),
+        tx
+          .select({
+            fromStatus: studentStatusHistory.fromStatus,
+            toStatus: studentStatusHistory.toStatus,
+            changedAt: studentStatusHistory.changedAt,
+          })
+          .from(studentStatusHistory)
+          .where(
+            and(
+              eq(studentStatusHistory.tenantId, tenantId),
+              eq(studentStatusHistory.studentId, id),
+            ),
+          )
+          .orderBy(
+            desc(studentStatusHistory.changedAt),
+            desc(studentStatusHistory.id),
+          ),
+        this.receivables.history(tx, tenantId, id),
+      ]);
+
+    return {
+      id: row.id,
+      fullName: row.fullName,
+      dob: row.dob,
+      school: row.school,
+      schoolClass: row.schoolClass,
+      note: row.note,
+      status: row.status as StudentProfile['status'],
+      statusEffectiveOn: row.statusEffectiveOn,
+      leftReason: row.leftReason,
+      isReadonly: row.isReadonly,
+      guardians: gs,
+      enrollments: enrollmentRows.map((e) => ({
+        enrollmentId: e.enrollmentId,
+        classId: e.classId,
+        className: e.className,
+        subject: e.subject,
+        mode: e.mode as StudentProfileEnrollment['mode'],
+        classStatus: e.classStatus as StudentProfileEnrollment['classStatus'],
+        joinedOn: e.joinedOn,
+        leftOn: e.leftOn,
+        dunningEnabled: e.dunningEnabled,
+        feeType: e.feeType as StudentProfileEnrollment['feeType'],
+        classFeeAmount: e.classFeeAmount,
+        feeOverrideAmount: feeOverrideAmount(e.feeOverride),
+      })),
+      statusHistory: statusRows.map((s) => ({
+        fromStatus: s.fromStatus as StudentProfile['status'],
+        toStatus: s.toStatus as StudentProfile['status'],
+        changedAt: s.changedAt.toISOString(),
+      })),
+      receivables,
+    };
   }
 
   /** Ứng viên trùng: cùng họ tên (không phân biệt dấu/hoa thường) và cùng ngày sinh (cùng không có cũng tính). */

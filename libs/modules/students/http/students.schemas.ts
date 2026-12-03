@@ -4,7 +4,12 @@ import {
   latestInviteSchema,
   pageQuerySchema,
   paginatedSchema,
+  vndSchema,
 } from '@teachhub/core';
+import {
+  feeTypeSchema,
+  studentReceivableHistorySchema,
+} from '@teachhub/modules/billing';
 
 const phone = z
   .string()
@@ -135,6 +140,134 @@ export const studentSchema = z
   })
   .meta({ id: 'Student', example: studentExample });
 export type Student = z.infer<typeof studentSchema>;
+
+const studentStatusSchema = z.enum(['active', 'paused', 'left']);
+
+/** Ghi danh của học viên kèm học phí của lớp và mức riêng (US-1.4 AC3, US-1.7). */
+export const studentProfileEnrollmentSchema = z
+  .object({
+    enrollmentId: z.uuid(),
+    classId: z.uuid(),
+    className: z.string(),
+    subject: z.string(),
+    mode: z.enum(['offline', 'online']),
+    classStatus: z.enum(['active', 'archived']),
+    joinedOn: z.iso.date(),
+    leftOn: z.iso.date().nullable().meta({
+      description: 'Ngày rời lớp; null = đang học (ghi danh mở)',
+    }),
+    dunningEnabled: z.boolean(),
+    feeType: feeTypeSchema.nullable().meta({
+      description: 'Hình thức học phí của lớp; null = lớp chưa đặt học phí',
+    }),
+    classFeeAmount: vndSchema(
+      'Học phí niêm yết của lớp (đồng); null = lớp chưa đặt học phí',
+    ).nullable(),
+    feeOverrideAmount: vndSchema(
+      'Học phí riêng của học viên ở lớp này (đồng); null = theo mức của lớp',
+    ).nullable(),
+  })
+  .meta({ id: 'StudentProfileEnrollment' });
+export type StudentProfileEnrollment = z.infer<
+  typeof studentProfileEnrollmentSchema
+>;
+
+/** Một lần đổi trạng thái học viên (US-1.7). */
+export const studentStatusChangeSchema = z
+  .object({
+    fromStatus: studentStatusSchema,
+    toStatus: studentStatusSchema,
+    changedAt: z.iso.datetime({ offset: true }),
+  })
+  .meta({ id: 'StudentStatusChange' });
+export type StudentStatusChange = z.infer<typeof studentStatusChangeSchema>;
+
+const studentProfileExample = {
+  id: '019b2c4f-0001-7b30-8c01-000000000001',
+  fullName: 'Nguyễn Minh Anh',
+  dob: '2011-05-20',
+  school: 'THCS Lê Lợi',
+  schoolClass: '9A3',
+  note: null,
+  status: 'active',
+  statusEffectiveOn: null,
+  leftReason: null,
+  isReadonly: false,
+  guardians: studentExample.guardians,
+  enrollments: [
+    {
+      enrollmentId: '019b2c4f-0003-7b30-8c01-000000000001',
+      classId: '019b2c4f-0004-7b30-8c01-000000000001',
+      className: 'Toán 9A',
+      subject: 'Toán',
+      mode: 'offline',
+      classStatus: 'active',
+      joinedOn: '2026-09-01',
+      leftOn: null,
+      dunningEnabled: true,
+      feeType: 'monthly',
+      classFeeAmount: 800000,
+      feeOverrideAmount: 700000,
+    },
+  ],
+  statusHistory: [
+    {
+      fromStatus: 'paused',
+      toStatus: 'active',
+      changedAt: '2026-10-01T02:00:00+07:00',
+    },
+  ],
+  receivables: {
+    studentId: '019b2c4f-0001-7b30-8c01-000000000001',
+    studentName: 'Nguyễn Minh Anh',
+    outstandingAmount: 700000,
+    invoiceOutstandingAmount: 700000,
+    ledgerBalanceAmount: 0,
+    dunningEnabled: true,
+    enrollments: [
+      {
+        enrollmentId: '019b2c4f-0003-7b30-8c01-000000000001',
+        classId: '019b2c4f-0004-7b30-8c01-000000000001',
+        className: 'Toán 9A',
+        dunningEnabled: true,
+      },
+    ],
+    invoices: [],
+    payments: [],
+    reminders: [],
+  },
+};
+
+/** Hồ sơ học sinh tổng hợp (US-1.4, US-1.7): thông tin + phụ huynh, ghi danh và học phí riêng, lịch sử trạng thái, công nợ. */
+export const studentProfileSchema = z
+  .object({
+    id: z.uuid(),
+    fullName: z.string(),
+    dob: z.iso.date().nullable(),
+    school: z.string().nullable(),
+    schoolClass: z.string().nullable(),
+    note: z.string().nullable(),
+    status: studentStatusSchema,
+    statusEffectiveOn: z.iso.date().nullable().meta({
+      description: 'Ngày trạng thái hiện tại có hiệu lực',
+    }),
+    leftReason: z.string().nullable().meta({
+      description: 'Lý do nghỉ khi `status` = `left`',
+    }),
+    isReadonly: z.boolean().meta({
+      description: 'Hồ sơ chỉ đọc (khóa sửa)',
+    }),
+    guardians: z.array(guardianSchema),
+    enrollments: z.array(studentProfileEnrollmentSchema).meta({
+      description: 'Ghi danh hiện tại và đã qua (lịch sử chuyển lớp); mới nhất trước',
+    }),
+    statusHistory: z.array(studentStatusChangeSchema).meta({
+      description: 'Lịch sử đổi trạng thái; mới nhất trước',
+    }),
+    receivables: studentReceivableHistorySchema,
+  })
+  .meta({ id: 'StudentProfile', example: studentProfileExample });
+export type StudentProfile = z.infer<typeof studentProfileSchema>;
 
 export const studentListQuerySchema = pageQuerySchema.extend({
   status: z.enum(['active', 'paused', 'left']).default('active'),
