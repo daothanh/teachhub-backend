@@ -27,4 +27,8 @@ export {
 } from './application/billing-reconcile.job.js';
 export { DunningJob, JOB_BILLING_DUNNING } from './application/dunning.job.js';
 export { ReceivablesService } from './application/receivables.service.js';
-export { receivablesQuerySchema } from './http/receivables.schemas.js';
+export {
+  receivablesQuerySchema,
+  studentReceivableHistorySchema,
+  type StudentReceivableHistory,
+} from './http/receivables.schemas.js';

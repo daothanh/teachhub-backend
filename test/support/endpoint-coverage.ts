@@ -113,6 +113,10 @@ export const ENDPOINT_COVERAGE: Record<string, CrossCoverage> = {
     file: 'students.e2e-spec.ts',
     test: 'tenant B không sửa học viên của A (404) và không thấy trong danh sách/tìm kiếm',
   },
+  'GET /v1/students/{id}': {
+    file: 'students.e2e-spec.ts',
+    test: 'GET /students/{id}: hồ sơ tổng hợp gồm phụ huynh, ghi danh và công nợ; tenant khác → 404',
+  },
   'POST /v1/students': {
     file: 'students.e2e-spec.ts',
     test: 'ứng viên trùng tối đa 5 và chỉ trong tenant: hồ sơ cùng tên + ngày sinh ở tenant khác không lộ',

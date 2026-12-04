@@ -289,6 +289,58 @@ describe('students API', () => {
     expect(rows.rows[0].full_name).toBe('Đỗ Quang Huy');
   });
 
+  it('GET /students/{id}: hồ sơ tổng hợp gồm phụ huynh, ghi danh và công nợ; tenant khác → 404', async () => {
+    const s = await add(A, {
+      fullName: 'Hồ Sơ Đầy Đủ',
+      dob: '2011-08-08',
+      guardians: [
+        { fullName: 'PH Hồ Sơ', relation: 'mother', phone: '0900000000' },
+      ],
+    });
+    const cls = await call(A, 'POST', '/classes', {
+      name: 'Lớp Hồ Sơ',
+      subject: 'Toán',
+      grade: 9,
+      mode: 'offline',
+      startDate: '2026-12-15',
+    });
+    expect(cls.statusCode, cls.body).toBe(201);
+    const classId = cls.json().id;
+    const enr = await call(A, 'POST', `/classes/${classId}/enrollments`, {
+      studentId: s.id,
+    });
+    expect(enr.statusCode, enr.body).toBe(201);
+
+    const res = await call(A, 'GET', `/students/${s.id}`);
+    expect(res.statusCode, res.body).toBe(200);
+    const p = res.json();
+    expect(p).toMatchObject({
+      id: s.id,
+      fullName: 'Hồ Sơ Đầy Đủ',
+      dob: '2011-08-08',
+      status: 'active',
+      isReadonly: false,
+    });
+    expect(p.guardians).toHaveLength(1);
+    expect(p.guardians[0]).toMatchObject({ fullName: 'PH Hồ Sơ' });
+    expect(p.enrollments).toHaveLength(1);
+    expect(p.enrollments[0]).toMatchObject({
+      classId,
+      className: 'Lớp Hồ Sơ',
+      subject: 'Toán',
+      mode: 'offline',
+      leftOn: null,
+      dunningEnabled: true,
+    });
+    expect(p.statusHistory).toEqual([]);
+    expect(p.receivables).toMatchObject({ studentId: s.id });
+
+    // tenant B không đọc được hồ sơ của A
+    const foreign = await call(B, 'GET', `/students/${s.id}`);
+    expect(foreign.statusCode).toBe(404);
+    expect(foreign.json().code).toBe('NOT_FOUND');
+  });
+
   it('id client trùng id học viên của tenant khác → 409 CONFLICT_STALE; gửi lặp cùng Idempotency-Key → một hồ sơ', async () => {
     const s = await add(A, { fullName: 'Bùi Anh Tuấn' });
     const res = await call(B, 'POST', '/students', {
@@ -324,11 +376,12 @@ describe('students API', () => {
     expect(res.json().total).toBe(0);
   });
 
-  it('user không phải tenant_owner → 403 trên danh sách, tạo và sửa học viên', async () => {
+  it('user không phải tenant_owner → 403 trên danh sách, hồ sơ, tạo và sửa học viên', async () => {
     const teacher = await seedMember(t.worker, A.tenantId, 'teacher');
     const w = { ...A, token: await t.tokenFor(teacher) };
     const s = await add(A, { fullName: 'Chỉ Chủ Mới Sửa' });
     expect((await call(w, 'GET', '/students')).statusCode).toBe(403);
+    expect((await call(w, 'GET', `/students/${s.id}`)).statusCode).toBe(403);
     expect(
       (await call(w, 'POST', '/students', { fullName: 'X Y' })).statusCode,
     ).toBe(403);
