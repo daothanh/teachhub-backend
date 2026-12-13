@@ -1,5 +1,16 @@
 {
   "permissions": {
+    "allow": [
+      "Bash(pnpm lint)",
+      "Bash(pnpm typecheck)",
+      "Bash(pnpm test)",
+      "Bash(pnpm test:*)",
+      "Bash(pnpm check)",
+      "Bash(pnpm build)",
+      "Bash(pnpm format)",
+      "Bash(pnpm db:check)",
+      "Bash(pnpm vitest run:*)"
+    ],
     "deny": [
       "Read(./.env)",
       "Read(./.env.*)",
