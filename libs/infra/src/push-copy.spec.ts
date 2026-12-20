@@ -14,6 +14,7 @@ const SENT_TYPES = [
   'payment_claim_created',
   'payment_claim_rejected',
   'schedule_changed',
+  'schedule_rules_changed',
   'subscription_expiring',
   'subscription_activated',
   'tax_threshold_alert',

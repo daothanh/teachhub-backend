@@ -18,12 +18,17 @@ import {
 import { AppException, uuidv7 } from '@teachhub/core';
 import {
   classes,
+  recordOutboxEvent,
   scheduleRules,
   sessions,
   tenants,
   type Tx,
 } from '@teachhub/db';
 import { diffSessions } from '../domain/schedule-impact.js';
+import {
+  SCHEDULE_RULES_CHANGED,
+  type ScheduleRulesChangedPayload,
+} from '../domain/schedule-events.js';
 import { generateSessions } from '../domain/session-generator.js';
 import { formatInZone, localDate } from '../domain/zoned-time.js';
 import type {
@@ -33,6 +38,7 @@ import type {
   SessionsQuery,
   SessionsResponse,
 } from '../http/schedule.schemas.js';
+import { scheduleRecipients } from './schedule-recipients.js';
 import { toRule } from './schedule-rules.reader.js';
 
 const DEFAULT_TZ = 'Asia/Ho_Chi_Minh';
@@ -73,7 +79,11 @@ export class ScheduleService {
     const tz = await this.timezone(tx, tenantId);
     const futureSnap = () =>
       tx
-        .select({ id: sessions.id, sessionDate: sessions.sessionDate })
+        .select({
+          id: sessions.id,
+          sessionDate: sessions.sessionDate,
+          startsAt: sessions.startsAt,
+        })
         .from(sessions)
         .where(
           and(
@@ -147,13 +157,31 @@ export class ScheduleService {
       tz,
     );
     removed += gone;
-    const impact = await this.impact(
-      tx,
-      tenantId,
-      cls,
-      now,
-      diffSessions(before, await futureSnap()),
-    );
+    const after = await futureSnap();
+    const diff = diffSessions(before, after);
+    const impact = await this.impact(tx, tenantId, cls, now, diff);
+    if (diff.firstAffectedOn !== null) {
+      // Buổi sớm nhất bị đổi/bỏ/thêm: quyết định gửi ngay hay chờ hết giờ yên lặng. dryRun hủy giao dịch nên outbox cũng mất.
+      const beforeIds = new Set(before.map((s) => s.id));
+      const afterIds = new Set(after.map((s) => s.id));
+      const first = [
+        ...before.filter((s) => !afterIds.has(s.id)),
+        ...after.filter((s) => !beforeIds.has(s.id)),
+      ].reduce((m, s) => (s.startsAt < m ? s.startsAt : m), new Date(8.64e15));
+      const payload: ScheduleRulesChangedPayload = {
+        classId,
+        firstAffectedOn: diff.firstAffectedOn,
+        firstAffectedAt: first.toISOString(),
+        sessionsChanged: diff.sessionsChanged,
+        sessionsRemoved: diff.sessionsRemoved,
+        sessionsAdded: diff.sessionsAdded,
+      };
+      await recordOutboxEvent(tx, {
+        tenantId,
+        type: SCHEDULE_RULES_CHANGED,
+        payload: { ...payload },
+      });
+    }
 
     const final = await tx
       .select()
@@ -201,20 +229,14 @@ export class ScheduleService {
       diff.firstAffectedOn !== null &&
       (cls.notificationSettings as Record<string, boolean> | null)?.schedule !==
         false;
-    // Như người nhận dự kiến của `schedule_changed` (events.processor): phụ huynh có tài khoản của học viên đang học lớp.
+    // Cùng truy vấn người nhận với consumer `schedule_changed` / `schedule_rules_changed`.
     const parents = notify
-      ? await tx.execute<{ n: number }>(sql`
-          select count(distinct g.user_id)::int as n
-          from enrollments e
-          join students st on st.tenant_id = e.tenant_id and st.id = e.student_id and st.status <> 'left'
-          join guardians g on g.tenant_id = e.tenant_id and g.student_id = e.student_id
-            and g.deleted_at is null and g.user_id is not null
-          where e.tenant_id = ${tenantId} and e.class_id = ${cls.id} and e.left_on is null`)
-      : null;
+      ? (await scheduleRecipients(tx, tenantId, cls.id)).length
+      : 0;
     return {
       ...diff,
       sessionsKept: kept?.n ?? 0,
-      parentsToNotify: parents?.rows[0]?.n ?? 0,
+      parentsToNotify: parents,
     };
   }
 

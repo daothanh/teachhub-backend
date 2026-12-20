@@ -24,6 +24,7 @@ vi.mock('@teachhub/modules/compliance', () => ({
 }));
 vi.mock('@teachhub/modules/schedule', () => ({
   SCHEDULE_CHANGED: 'schedule_changed',
+  SCHEDULE_RULES_CHANGED: 'schedule_rules_changed',
 }));
 vi.mock('@teachhub/modules/notifications', () => ({
   AbsenceReportedNotifier: class {},
@@ -32,6 +33,7 @@ vi.mock('@teachhub/modules/notifications', () => ({
   PaymentClaimNotifier: class {},
   PaymentRecordedNotifier: class {},
   PaymentReminderNotifier: class {},
+  ScheduleChangeNotifier: class {},
   SubscriptionNotifier: class {},
   TaxThresholdNotifier: class {},
 }));
@@ -50,7 +52,11 @@ describe('EventsProcessor: phân loại sự kiện outbox', () => {
     const claimCreated = vi.fn().mockResolvedValue(undefined);
     const claimRejected = vi.fn().mockResolvedValue(undefined);
     const absenceReported = vi.fn().mockResolvedValue(undefined);
+    const session = vi.fn().mockResolvedValue(undefined);
+    const rules = vi.fn().mockResolvedValue(undefined);
     return {
+      session,
+      rules,
       absenceReported,
       claimCreated,
       claimRejected,
@@ -70,6 +76,7 @@ describe('EventsProcessor: phân loại sự kiện outbox', () => {
         { handle: tax } as never,
         { handleCreated: claimCreated, handleRejected: claimRejected } as never,
         { handle: absenceReported } as never,
+        { handleSession: session, handleRules: rules } as never,
       ),
     };
   };
@@ -144,15 +151,13 @@ describe('EventsProcessor: phân loại sự kiện outbox', () => {
     expect(claimCreated).not.toHaveBeenCalled();
   });
 
-  it('schedule_changed → chỉ ghi log, không gọi notifier', async () => {
-    const { p, handle } = make();
-    await p.process(
-      job('schedule_changed', {
-        eventId: 'e',
-        tenantId: 't',
-        payload: { change: 'cancelled', sessionId: 's' },
-      }),
-    );
+  it('schedule_changed / schedule_rules_changed → ScheduleChangeNotifier', async () => {
+    const { p, handle, session, rules } = make();
+    const data = { eventId: 'e', tenantId: 't', payload: {} };
+    await p.process(job('schedule_changed', data));
+    await p.process(job('schedule_rules_changed', data));
+    expect(session).toHaveBeenCalledExactlyOnceWith(data);
+    expect(rules).toHaveBeenCalledExactlyOnceWith(data);
     expect(handle).not.toHaveBeenCalled();
   });
 

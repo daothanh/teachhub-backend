@@ -98,7 +98,7 @@ export const scheduleImpactSchema = z
     }),
     parentsToNotify: z.int().min(0).meta({
       description:
-        'Số phụ huynh đã kích hoạt tài khoản của học viên đang học lớp sẽ nhận thông báo đổi lịch; 0 khi không buổi nào đổi hoặc lớp tắt `notificationSettings.schedule`',
+        'Số phụ huynh đã kích hoạt tài khoản của học viên đang học lớp sẽ nhận thông báo `schedule_rules_changed`, mỗi người một lần dù có nhiều con trong lớp; cùng truy vấn người nhận với lần gửi thật. 0 khi không buổi nào đổi hoặc lớp tắt `notificationSettings.schedule`',
     }),
   })
   .meta({ id: 'ScheduleImpact' });

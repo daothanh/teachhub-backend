@@ -2,6 +2,14 @@
 
 `contracts/openapi.json` sinh từ schema zod bằng `pnpm openapi:gen`; file này ghi endpoint thêm mới theo sprint. Chỉ thêm, không đổi endpoint cũ (CI chặn bằng `oasdiff`).
 
+## Thông báo đổi lịch cho phụ huynh (US-2.2; chỉ thêm, không đổi schema, `oasdiff breaking` sạch)
+
+- `schedule_changed` (dời, hủy, buổi bù) nay có consumer: mỗi phụ huynh đã kích hoạt tài khoản của học viên đang học lớp nhận một thông báo + push (chữ khay chung "Lịch học thay đổi", `data` chỉ `notificationId`, `type`). Payload như `scheduleChangedPayloadSchema` đã khai (`previousStartsAt` chỉ có khi dời). Phụ huynh nhiều con trong lớp chỉ nhận một tin.
+- Loại mới `schedule_rules_changed` (sự kiện outbox cùng tên): lần gọi THẬT `PUT /classes/{id}/schedule-rules` có buổi tương lai bị đổi/bỏ/thêm (`impact.firstAffectedOn` khác null) → MỘT thông báo gộp mỗi phụ huynh mỗi lần đổi, payload `{ classId, className, firstAffectedOn, sessionsChanged, sessionsRemoved, sessionsAdded }`, deepLink quy ước `teachhub://classes/{classId}` (lịch lớp). `dryRun` và PUT lại cùng lịch không phát sinh gì. Chưa khai vào `oneOf` của `Notification` (như ngoại lệ `oasdiff` đã chốt cho `session_reminder`); client bỏ qua `type` lạ.
+- Lớp tắt `notificationSettings.schedule` → không tạo dòng, không push (cả hai loại); khóa `schedule` nay có hiệu lực. Lớp đã lưu trữ lúc worker xử lý → bỏ qua.
+- Giờ yên lặng: buổi bị đổi (giờ cũ hoặc giờ mới; với lịch lặp là buổi sớm nhất bị ảnh hưởng) bắt đầu trong 24 giờ tới → `urgency = urgent`, gửi ngay; còn lại `normal`, trong khung yên lặng thì hoãn tới hết khung (job `notify.deferred-push`).
+- `ScheduleImpact.parentsToNotify` dùng chung truy vấn người nhận với consumer (đếm mỗi phụ huynh một lần), số báo trước bằng số người nhận thật.
+
 ## Lưu trữ lớp đóng ghi danh, server chặn ghi vào lớp chỉ đọc (quyết định PO; chỉ thêm mã lỗi vào route có sẵn)
 
 - `POST /classes/{id}/archive`: cùng giao dịch, mọi ghi danh đang mở của lớp có `leftOn` = ngày lưu trữ theo giờ tenant (ghi danh có `joinedOn` sau hôm nay thì `leftOn` = `joinedOn`), mỗi ghi danh một dòng `audit_logs`. Gọi lại trên lớp đã lưu trữ không đổi gì. Hệ quả: roster, `enrolledCount`, bộ lọc `classId` của học viên/công nợ không còn học viên của lớp; phụ huynh không còn thấy lớp trong danh sách lớp của con (lịch sử điểm danh trước ngày lưu trữ vẫn còn). Học phí: kỳ chứa ngày lưu trữ vẫn tính (theo tháng: đủ tháng; theo buổi: buổi trước `leftOn`; lưu trữ đúng ngày 1 thì kỳ đó không có hóa đơn), kỳ sau không sinh phí. Nhắc nợ hóa đơn cũ vẫn chạy. Học viên KHÔNG đổi trạng thái (vẫn tính vào `max_active_students`).

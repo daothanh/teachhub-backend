@@ -7,6 +7,7 @@ import { InvoiceIssuedNotifier } from './application/invoice-issued-notifier.ser
 import { PaymentClaimNotifier } from './application/payment-claim-notifier.service.js';
 import { PaymentRecordedNotifier } from './application/payment-recorded-notifier.service.js';
 import { PaymentReminderNotifier } from './application/payment-reminder-notifier.service.js';
+import { ScheduleChangeNotifier } from './application/schedule-change-notifier.service.js';
 import { TaxThresholdNotifier } from './application/tax-threshold-notifier.service.js';
 import { SubscriptionNotifier } from './application/subscription-notifier.service.js';
 import { DeferredPushJob } from './application/deferred-push.job.js';
@@ -30,6 +31,7 @@ import { WeeklyDigestJob } from './application/weekly-digest.job.js';
     PaymentRecordedNotifier,
     PaymentReminderNotifier,
     SubscriptionNotifier,
+    ScheduleChangeNotifier,
     TaxThresholdNotifier,
   ],
   exports: [
@@ -45,6 +47,7 @@ import { WeeklyDigestJob } from './application/weekly-digest.job.js';
     PaymentRecordedNotifier,
     PaymentReminderNotifier,
     SubscriptionNotifier,
+    ScheduleChangeNotifier,
     TaxThresholdNotifier,
   ],
 })

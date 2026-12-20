@@ -20,6 +20,7 @@ export type PushType =
   | 'subscription_activated'
   | 'tax_threshold_alert'
   | 'schedule_changed'
+  | 'schedule_rules_changed'
   | 'session_reminder'
   | 'weekly_digest';
 
@@ -93,6 +94,11 @@ export const PUSH_COPY: Record<PushType, PushCopy> = {
   schedule_changed: {
     title: 'Lịch học thay đổi',
     body: `Lịch học có thay đổi. ${OPEN}`,
+    channelId: 'general',
+  },
+  schedule_rules_changed: {
+    title: 'Lịch học thay đổi',
+    body: `Lịch học hằng tuần của lớp có thay đổi. ${OPEN}`,
     channelId: 'general',
   },
   session_reminder: {

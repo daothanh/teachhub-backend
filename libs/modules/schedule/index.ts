@@ -18,8 +18,11 @@ export {
 } from './application/generate-sessions.job.js';
 export {
   SCHEDULE_CHANGED,
+  SCHEDULE_RULES_CHANGED,
   type ScheduleChangedPayload,
+  type ScheduleRulesChangedPayload,
 } from './domain/schedule-events.js';
+export { scheduleRecipients } from './application/schedule-recipients.js';
 export {
   generateSessions,
   MAX_HORIZON_DAYS,
