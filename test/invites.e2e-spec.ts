@@ -302,6 +302,33 @@ describe('lời mời phụ huynh và đồng ý điều khoản', () => {
         ).statusCode,
       ).toBe(410);
     });
+
+    it('A2: PATCH đổi SĐT phụ huynh thu hồi lời mời pending của người đó; chỉ đổi tên thì lời mời giữ nguyên', async () => {
+      const s = await student(A, 2);
+      // Thứ tự phụ huynh trả về không cố định: tách theo SĐT (bố có SĐT, mẹ không).
+      const gs = s.guardians as { id: string; phone: string | null }[];
+      const g0 = gs.find((g) => g.phone)!.id;
+      const g1 = gs.find((g) => !g.phone)!.id;
+      const [i0, i1] = [await invite(A, s.id, g0), await invite(A, s.id, g1)];
+      const patch = await call(A.token, 'PATCH', `/students/${s.id}`, {
+        guardians: [
+          {
+            id: g0,
+            fullName: 'Nguyễn Văn Hải',
+            relation: 'father',
+            phone: '0987654321',
+          },
+          { id: g1, fullName: 'Trần Thị Mai Anh', relation: 'mother' },
+        ],
+      });
+      expect(patch.statusCode, patch.body).toBe(200);
+      expect((await row(i0.id)).status).toBe('revoked');
+      expect((await row(i1.id)).status).toBe('pending');
+      const preview = async (token: string) =>
+        (await call(null, 'POST', '/invites/preview', { token })).statusCode;
+      expect(await preview(i0.token)).toBe(410);
+      expect(await preview(i1.token)).toBe(200);
+    });
   });
 
   describe('trạng thái mời trong roster và Student (S4-BE-02)', () => {
