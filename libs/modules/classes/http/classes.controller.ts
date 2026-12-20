@@ -138,7 +138,7 @@ export class ClassesController {
   @ApiOperation({
     summary: 'Sửa lớp (US-1.1)',
     description:
-      'Đổi ngày bắt đầu hoặc kết thúc thì buổi dự kiến tương lai được đối chiếu lại trong cùng giao dịch. Lớp đã lưu trữ → 409 `CONFLICT_STALE`. ' +
+      'Đổi ngày bắt đầu hoặc kết thúc thì buổi dự kiến tương lai được đối chiếu lại trong cùng giao dịch; có buổi thật sự đổi thì ghi sự kiện `schedule_rules_changed` (như `PUT /classes/{id}/schedule-rules`, không khi `dryRun`). Lớp đã lưu trữ → 409 `CONFLICT_STALE`. ' +
       'Lớp đã có buổi điểm danh (`firstAttendedOn` khác null) mà đổi `startDate` → 409 `CLASS_HAS_ATTENDANCE`. ' +
       'Gửi trường học phí thì phản hồi có `feeChange` (cũ → mới, kỳ áp dụng, số mức riêng; Figma J06); `feeOverrides: clear` xóa mức riêng của học viên. ' +
       '`dryRun: true` = xem trước: chạy đúng logic rồi hủy giao dịch, không ghi gì và không lưu `Idempotency-Key` (không cần gửi; lần gọi thật vẫn bắt buộc), cùng mã lỗi như lần gọi thật. ' +
@@ -176,7 +176,7 @@ export class ClassesController {
   @ApiOperation({
     summary: 'Lưu trữ lớp (US-1.1 AC3)',
     description:
-      'Lớp đã lưu trữ thì gọi lại vẫn 200, trả lớp hiện tại. Cùng giao dịch: đóng mọi ghi danh đang mở của lớp với `leftOn` = ngày lưu trữ theo giờ tenant (ghi danh vào sau hôm nay thì `leftOn` = `joinedOn`), ghi `audit_logs`. Kỳ học phí chứa ngày lưu trữ vẫn tính như thường (theo buổi: chỉ buổi trước `leftOn`), các kỳ sau không sinh phí. Lớp chỉ đọc (`readOnly`) vẫn lưu trữ được.',
+      'Lớp đã lưu trữ thì gọi lại vẫn 200, trả lớp hiện tại. Cùng giao dịch: đóng mọi ghi danh đang mở của lớp với `leftOn` = ngày lưu trữ + 1 theo giờ tenant (`leftOn` loại trừ: buổi trong ngày lưu trữ vẫn tính phí và còn trong danh sách điểm danh; ghi danh vào sau ngày đó thì `leftOn` = `joinedOn`), ghi `audit_logs`. Kỳ học phí chứa ngày lưu trữ vẫn tính như thường (theo buổi: tới hết ngày lưu trữ), các kỳ sau không sinh phí. Lớp chỉ đọc (`readOnly`) vẫn lưu trữ được.',
   })
   @ApiOkResponse({ standardSchema: classSchema })
   @ApiIdempotencyKey()

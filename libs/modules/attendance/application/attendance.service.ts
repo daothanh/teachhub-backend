@@ -78,15 +78,6 @@ export class AttendanceService {
     private readonly plans: PlanService,
   ) {}
 
-  /** Lớp chỉ đọc vì vượt gói (cùng điều kiện `Class.readOnly`). */
-  private async classReadOnly(
-    tx: Tx,
-    tenantId: string,
-    classId: string,
-  ): Promise<boolean> {
-    return (await this.plans.readOnlyClassIds(tx, tenantId)).has(classId);
-  }
-
   async get(
     tx: Tx,
     tenantId: string,
@@ -156,7 +147,7 @@ export class AttendanceService {
       canEdit:
         windowOpen &&
         s.status !== 'cancelled' &&
-        !(await this.classReadOnly(tx, tenantId, s.classId)),
+        (await this.plans.classWritableAt(tx, tenantId, s.classId, s.startsAt)),
       editableUntil: editableUntil(s.sessionDate, tz),
       serverTime: formatInZone(now, tz),
       items,
@@ -201,9 +192,14 @@ export class AttendanceService {
     const tz = await this.schedule.timezone(tx, tenantId);
     const windowOpen = isWithinEditWindow(s.sessionDate, localDate(now, tz));
     const deviceTime = new Date(body.deviceTime);
-    // Lớp chỉ đọc: từ chối TỪNG phần tử (`READONLY_PLAN_LIMIT`, như học viên chỉ đọc), không 402 cả lô, để app offline nhận
-    // kết quả 200 rồi bỏ lô khỏi outbox thay vì giữ `failed` và gửi lại mãi.
-    const classReadOnly = await this.classReadOnly(tx, tenantId, s.classId);
+    // Lớp chỉ đọc (trừ buổi bắt đầu trước lúc hết gói): từ chối TỪNG phần tử (`READONLY_PLAN_LIMIT`, như học viên chỉ đọc),
+    // không 402 cả lô; app giữ lô và gửi lại sau khi nâng cấp gói.
+    const classReadOnly = !(await this.plans.classWritableAt(
+      tx,
+      tenantId,
+      s.classId,
+      s.startsAt,
+    ));
 
     const roster = await this.roster(tx, tenantId, s.classId, s.sessionDate);
     const rows = await tx

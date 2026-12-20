@@ -316,6 +316,61 @@ describe('[tenant-isolation] thông báo đổi lịch cho phụ huynh', () => {
     expect((await drain(A)).n).toBe(0);
   });
 
+  it('PATCH lớp đổi endDate/startDate làm buổi đổi → MỘT `schedule_rules_changed` mỗi phụ huynh; dryRun và PATCH không đổi buổi không gửi', async () => {
+    const w = await world(A);
+    sent = [];
+    // Rút ngắn còn 1 tuần: bỏ 2 buổi tuần sau.
+    const shorter = { endDate: addDays(nextMonday, 6) };
+    const dry = await call(A, 'PATCH', `/classes/${w.classId}`, {
+      ...shorter,
+      dryRun: true,
+    });
+    expect(dry.statusCode, dry.body).toBe(200);
+    expect((await drain(A)).n).toBe(0);
+
+    const real = await call(A, 'PATCH', `/classes/${w.classId}`, shorter);
+    expect(real.statusCode, real.body).toBe(200);
+    const { n, evs } = await drain(A);
+    expect(n).toBe(1);
+    expect(evs.at(-1)).toMatchObject({
+      type: 'schedule_rules_changed',
+      payload: {
+        classId: w.classId,
+        firstAffectedOn: addDays(nextMonday, 8),
+        firstAffectedAt: new Date(
+          `${addDays(nextMonday, 8)}T18:00:00+07:00`,
+        ).toISOString(),
+        sessionsChanged: 0,
+        sessionsRemoved: 2,
+        sessionsAdded: 0,
+      },
+    });
+    const rows = await notes(w.parents);
+    expect(rows).toHaveLength(2);
+    expect(rows[0]).toMatchObject({
+      type: 'schedule_rules_changed',
+      payload: { classId: w.classId, sessionsRemoved: 2 },
+    });
+    expect(sent).toHaveLength(2);
+
+    // Lùi ngày bắt đầu (lớp chưa điểm danh) → bỏ buổi tuần đầu: thêm một sự kiện.
+    const later = await call(A, 'PATCH', `/classes/${w.classId}`, {
+      startDate: addDays(nextMonday, 3),
+    });
+    expect(later.statusCode, later.body).toBe(200);
+    expect((await drain(A)).evs.at(-1)!.payload).toMatchObject({
+      firstAffectedOn: addDays(nextMonday, 1),
+      sessionsRemoved: 1,
+    });
+
+    // Đổi endDate mà không buổi nào đổi (ngày giữa hai buổi), hay PATCH không đụng kỳ hạn → không sự kiện.
+    await call(A, 'PATCH', `/classes/${w.classId}`, {
+      endDate: addDays(nextMonday, 5),
+    });
+    await call(A, 'PATCH', `/classes/${w.classId}`, { name: 'Toán 9B' });
+    expect((await drain(A)).n).toBe(0);
+  });
+
   it('lớp tắt `notificationSettings.schedule` → không tạo thông báo, không push (cả một buổi lẫn lịch lặp)', async () => {
     const w = await world(A);
     expect(

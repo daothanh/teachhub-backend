@@ -2570,7 +2570,7 @@
         ]
       },
       "patch": {
-        "description": "Đổi ngày bắt đầu hoặc kết thúc thì buổi dự kiến tương lai được đối chiếu lại trong cùng giao dịch. Lớp đã lưu trữ → 409 `CONFLICT_STALE`. Lớp đã có buổi điểm danh (`firstAttendedOn` khác null) mà đổi `startDate` → 409 `CLASS_HAS_ATTENDANCE`. Gửi trường học phí thì phản hồi có `feeChange` (cũ → mới, kỳ áp dụng, số mức riêng; Figma J06); `feeOverrides: clear` xóa mức riêng của học viên. `dryRun: true` = xem trước: chạy đúng logic rồi hủy giao dịch, không ghi gì và không lưu `Idempotency-Key` (không cần gửi; lần gọi thật vẫn bắt buộc), cùng mã lỗi như lần gọi thật. Lớp chỉ đọc (`readOnly`, vượt gói) → 402 `READONLY_PLAN_LIMIT`, trừ `dryRun` (chỉ đọc) và `POST /classes/{id}/archive` (vẫn cho lưu trữ).",
+        "description": "Đổi ngày bắt đầu hoặc kết thúc thì buổi dự kiến tương lai được đối chiếu lại trong cùng giao dịch; có buổi thật sự đổi thì ghi sự kiện `schedule_rules_changed` (như `PUT /classes/{id}/schedule-rules`, không khi `dryRun`). Lớp đã lưu trữ → 409 `CONFLICT_STALE`. Lớp đã có buổi điểm danh (`firstAttendedOn` khác null) mà đổi `startDate` → 409 `CLASS_HAS_ATTENDANCE`. Gửi trường học phí thì phản hồi có `feeChange` (cũ → mới, kỳ áp dụng, số mức riêng; Figma J06); `feeOverrides: clear` xóa mức riêng của học viên. `dryRun: true` = xem trước: chạy đúng logic rồi hủy giao dịch, không ghi gì và không lưu `Idempotency-Key` (không cần gửi; lần gọi thật vẫn bắt buộc), cùng mã lỗi như lần gọi thật. Lớp chỉ đọc (`readOnly`, vượt gói) → 402 `READONLY_PLAN_LIMIT`, trừ `dryRun` (chỉ đọc) và `POST /classes/{id}/archive` (vẫn cho lưu trữ).",
         "operationId": "classes_update",
         "parameters": [
           {
@@ -2852,7 +2852,7 @@
     },
     "/v1/classes/{id}/archive": {
       "post": {
-        "description": "Lớp đã lưu trữ thì gọi lại vẫn 200, trả lớp hiện tại. Cùng giao dịch: đóng mọi ghi danh đang mở của lớp với `leftOn` = ngày lưu trữ theo giờ tenant (ghi danh vào sau hôm nay thì `leftOn` = `joinedOn`), ghi `audit_logs`. Kỳ học phí chứa ngày lưu trữ vẫn tính như thường (theo buổi: chỉ buổi trước `leftOn`), các kỳ sau không sinh phí. Lớp chỉ đọc (`readOnly`) vẫn lưu trữ được.",
+        "description": "Lớp đã lưu trữ thì gọi lại vẫn 200, trả lớp hiện tại. Cùng giao dịch: đóng mọi ghi danh đang mở của lớp với `leftOn` = ngày lưu trữ + 1 theo giờ tenant (`leftOn` loại trừ: buổi trong ngày lưu trữ vẫn tính phí và còn trong danh sách điểm danh; ghi danh vào sau ngày đó thì `leftOn` = `joinedOn`), ghi `audit_logs`. Kỳ học phí chứa ngày lưu trữ vẫn tính như thường (theo buổi: tới hết ngày lưu trữ), các kỳ sau không sinh phí. Lớp chỉ đọc (`readOnly`) vẫn lưu trữ được.",
         "operationId": "classes_archive",
         "parameters": [
           {
@@ -7617,7 +7617,7 @@
     },
     "/v1/sessions/{id}/attendance": {
       "get": {
-        "description": "Trả học viên đang học của lớp kèm trạng thái đã ghi (`null` nếu chưa). Chỉ trả họ tên, trạng thái, ghi chú; không trả liên hệ hay phụ huynh. Buổi quá 7 ngày (tính theo ngày buổi học, múi giờ tenant), buổi đã hủy hoặc lớp chỉ đọc vì vượt gói: `canEdit = false`, `editableUntil` cho biết hạn. Buổi của tenant khác → 404.",
+        "description": "Trả học viên đang học của lớp kèm trạng thái đã ghi (`null` nếu chưa). Chỉ trả họ tên, trạng thái, ghi chú; không trả liên hệ hay phụ huynh. Buổi quá 7 ngày (tính theo ngày buổi học, múi giờ tenant), buổi đã hủy hoặc lớp chỉ đọc vì vượt gói (trừ buổi bắt đầu trước lúc kỳ Pro/dùng thử cuối hết hạn): `canEdit = false`, `editableUntil` cho biết hạn. Buổi của tenant khác → 404.",
         "operationId": "attendance_get",
         "parameters": [
           {
@@ -7686,7 +7686,7 @@
     },
     "/v1/attendance/sync": {
       "post": {
-        "description": "Một đường chung cho lưu online, đồng bộ offline và sửa sau (không có PATCH riêng). Tối đa 500 mutation, một buổi mỗi lô. Kết quả theo từng phần tử, HTTP 200 kể cả khi có phần tử `rejected`/`stale`. `clientMutationId` đã nhận → `duplicate`; bản trên server mới hơn (LWW theo `clientUpdatedAt`, có hiệu chỉnh lệch đồng hồ) → `stale`; buổi quá 7 ngày → `rejected` kèm `ATTENDANCE_EDIT_WINDOW_CLOSED`; lớp chỉ đọc vì vượt gói (`Class.readOnly`) → mọi phần tử `rejected` kèm `READONLY_PLAN_LIMIT` và `markSessionTaught` bị bỏ qua (không 402 cả lô). Lỗi cả lô: buổi không có → 404 `NOT_FOUND`, buổi đã hủy → 409 `SESSION_CANCELLED`; client đánh dấu lô lỗi, giữ lại cho người dùng xem và không retry vô hạn. Báo vắng cho phụ huynh gửi sau commit, qua outbox.",
+        "description": "Một đường chung cho lưu online, đồng bộ offline và sửa sau (không có PATCH riêng). Tối đa 500 mutation, một buổi mỗi lô. Kết quả theo từng phần tử, HTTP 200 kể cả khi có phần tử `rejected`/`stale`. `clientMutationId` đã nhận → `duplicate`; bản trên server mới hơn (LWW theo `clientUpdatedAt`, có hiệu chỉnh lệch đồng hồ) → `stale`; buổi quá 7 ngày → `rejected` kèm `ATTENDANCE_EDIT_WINDOW_CLOSED`; lớp chỉ đọc vì vượt gói (`Class.readOnly`) → mọi phần tử `rejected` kèm `READONLY_PLAN_LIMIT` và `markSessionTaught` bị bỏ qua (không 402 cả lô), TRỪ buổi có `startsAt` trước lúc kỳ Pro/dùng thử cuối hết hạn (giờ server): buổi đó xử lý như lớp ghi được. Lỗi cả lô: buổi không có → 404 `NOT_FOUND`, buổi đã hủy → 409 `SESSION_CANCELLED`; client đánh dấu lô lỗi, giữ lại cho người dùng xem và không retry vô hạn. Báo vắng cho phụ huynh gửi sau commit, qua outbox.",
         "operationId": "attendance_sync",
         "parameters": [
           {
@@ -7886,7 +7886,7 @@
     },
     "/v1/notifications": {
       "get": {
-        "description": "Phân trang con trỏ (Spec §5.5), mới nhất trước. Chỉ trả thông báo gửi cho chính user và đúng vai trò `active-membership`; không bao giờ lộ thông báo của người khác. Mọi loại đều nằm trong `oneOf` của phản hồi (hợp nhất ở ngoại lệ hợp đồng một lần, xem `contracts/CHANGELOG.md`). Hình dạng `payload`: `schedule_changed` (US-2.2) = { classId, className, sessionId, change (rescheduled|cancelled|makeup), sessionStartsAt, previousStartsAt|null, reason|null }, `deepLink = teachhub://sessions/{sessionId}`; buổi trong 24 giờ tới thì `urgency = urgent` (gửi ngay cả giờ yên lặng). `schedule_rules_changed` (đổi lịch lặp, MỘT tin gộp mỗi phụ huynh mỗi lần đổi; chưa khai vào `oneOf`, client bỏ qua nếu chưa hỗ trợ) = { classId, className, firstAffectedOn (YYYY-MM-DD), sessionsChanged, sessionsRemoved, sessionsAdded }, `deepLink = teachhub://classes/{classId}` (lịch lớp). `billing_ready` (cho giáo viên) = { periodId, periodMonth, draftCount, draftTotalAmount }, `deepLink = teachhub://billing/periods/{periodId}`. `invoice_issued` (cho phụ huynh) = { invoiceId, studentId, studentName, periodMonth, totalAmount, dueDate }, `deepLink = teachhub://invoices/{invoiceId}`. Push của hai loại này có chữ khay chung theo loại, `data` chỉ `notificationId`, `type`: không tên con, không số tiền; email `invoice_issued` có tiêu đề cố định, không chứa tên con. `payment_recorded` (phụ huynh) = { invoiceId, paymentId, studentId, studentName, amount, paidOn, status (partially_paid|paid), remainingAmount } và `payment_reminder` (nhắc nợ) = { invoiceId, studentId, studentName, offsetDays, remainingAmount, dueDate }, cùng deepLink `teachhub://invoices/{invoiceId}`; push có chữ khay chung theo loại, không tên con, không số tiền. Cho chủ tenant: `subscription_expiring` = { offsetDays (7|1), currentPeriodEnd } và `subscription_activated` = { source (bank_transfer), currentPeriodEnd }, chưa có deepLink (app đọc `GET /plan-usage`).",
+        "description": "Phân trang con trỏ (Spec §5.5), mới nhất trước. Chỉ trả thông báo gửi cho chính user và đúng vai trò `active-membership`; không bao giờ lộ thông báo của người khác. Mọi loại đều nằm trong `oneOf` của phản hồi (hợp nhất ở ngoại lệ hợp đồng một lần, xem `contracts/CHANGELOG.md`). Hình dạng `payload`: `schedule_changed` (US-2.2) = { classId, className, sessionId, change (rescheduled|cancelled|makeup), sessionStartsAt, previousStartsAt|null, reason|null }, `deepLink = teachhub://sessions/{sessionId}`; buổi trong 24 giờ tới thì `urgency = urgent` (gửi ngay cả giờ yên lặng). `schedule_rules_changed` (đổi lịch lặp hoặc ngày bắt đầu/kết thúc lớp, MỘT tin gộp mỗi phụ huynh mỗi lần đổi; chưa khai vào `oneOf`, client bỏ qua nếu chưa hỗ trợ) = { classId, className, firstAffectedOn (YYYY-MM-DD), sessionsChanged, sessionsRemoved, sessionsAdded }, `deepLink = teachhub://classes/{classId}` (lịch lớp). `billing_ready` (cho giáo viên) = { periodId, periodMonth, draftCount, draftTotalAmount }, `deepLink = teachhub://billing/periods/{periodId}`. `invoice_issued` (cho phụ huynh) = { invoiceId, studentId, studentName, periodMonth, totalAmount, dueDate }, `deepLink = teachhub://invoices/{invoiceId}`. Push của hai loại này có chữ khay chung theo loại, `data` chỉ `notificationId`, `type`: không tên con, không số tiền; email `invoice_issued` có tiêu đề cố định, không chứa tên con. `payment_recorded` (phụ huynh) = { invoiceId, paymentId, studentId, studentName, amount, paidOn, status (partially_paid|paid), remainingAmount } và `payment_reminder` (nhắc nợ) = { invoiceId, studentId, studentName, offsetDays, remainingAmount, dueDate }, cùng deepLink `teachhub://invoices/{invoiceId}`; push có chữ khay chung theo loại, không tên con, không số tiền. Cho chủ tenant: `subscription_expiring` = { offsetDays (7|1), currentPeriodEnd } và `subscription_activated` = { source (bank_transfer), currentPeriodEnd }, chưa có deepLink (app đọc `GET /plan-usage`).",
         "operationId": "notifications_list",
         "parameters": [
           {
@@ -18507,7 +18507,7 @@
           },
           "canEdit": {
             "type": "boolean",
-            "description": "false khi buổi quá 7 ngày theo ngày buổi học, buổi đã hủy hoặc lớp chỉ đọc vì vượt gói (`Class.readOnly`): chỉ xem"
+            "description": "false khi buổi quá 7 ngày theo ngày buổi học, buổi đã hủy hoặc lớp chỉ đọc vì vượt gói (`Class.readOnly`) mà buổi bắt đầu từ lúc kỳ Pro/dùng thử cuối hết hạn trở đi: chỉ xem"
           },
           "editableUntil": {
             "type": "string",
@@ -18951,7 +18951,7 @@
             "description": "applied = đã ghi; duplicate = đã nhận trước đó; stale = bản trên server mới hơn hoặc bằng (LWW dùng `>`), client cập nhật theo `current`; rejected = không ghi, xem `errorCode`"
           },
           "errorCode": {
-            "description": "Chỉ có khi `rejected`. NOT_FOUND: học viên của tenant khác và học viên không thuộc lớp của buổi cho cùng kết quả, không phân biệt được. READONLY_PLAN_LIMIT: lớp của buổi (hoặc học viên) đang chỉ đọc vì vượt gói; lỗi vĩnh viễn, app không gửi lại mà mở màn nâng cấp gói.",
+            "description": "Chỉ có khi `rejected`. NOT_FOUND: học viên của tenant khác và học viên không thuộc lớp của buổi cho cùng kết quả, không phân biệt được. READONLY_PLAN_LIMIT: lớp của buổi (hoặc học viên) đang chỉ đọc vì vượt gói và buổi bắt đầu từ lúc kỳ Pro/dùng thử cuối hết hạn; app giữ lô, mở màn nâng cấp gói và gửi lại cùng lô sau khi nâng cấp (khi đó được áp dụng).",
             "type": "string",
             "enum": [
               "ATTENDANCE_EDIT_WINDOW_CLOSED",

@@ -110,7 +110,7 @@ describe('[tenant-isolation] lưu trữ lớp đóng ghi danh, lớp chỉ đọ
   });
 
   describe('POST /classes/{id}/archive đóng ghi danh', () => {
-    it('đóng ghi danh mở với leftOn = hôm nay (vào sau hôm nay thì = joinedOn), ghi audit; gọi lại không đổi gì', async () => {
+    it('đóng ghi danh mở với leftOn = ngày lưu trữ + 1 (vào sau đó thì = joinedOn), ghi audit; gọi lại không đổi gì', async () => {
       const id = await newClass(A);
       const s1 = await newStudent(A);
       const s2 = await newStudent(A);
@@ -130,7 +130,7 @@ describe('[tenant-isolation] lưu trữ lớp đóng ghi danh, lớp chỉ đọ
           [id],
         );
       expect(await rows()).toEqual([
-        { id: e1, l: today },
+        { id: e1, l: addDays(today, 1) },
         { id: e2, l: future },
       ]);
       const audits = async () =>
@@ -148,40 +148,89 @@ describe('[tenant-isolation] lưu trữ lớp đóng ghi danh, lớp chỉ đọ
       const again = await call(A, 'POST', `/classes/${id}/archive`);
       expect(again.statusCode).toBe(200);
       expect(await rows()).toEqual([
-        { id: e1, l: today },
+        { id: e1, l: addDays(today, 1) },
         { id: e2, l: future },
       ]);
       expect(await audits()).toHaveLength(2);
     });
 
-    it('billing: kỳ chứa ngày lưu trữ vẫn có hóa đơn (theo tháng tính đủ), kỳ sau không', async () => {
-      const B = await mk();
-      const id = await newClass(B);
-      const fee = await call(B, 'PATCH', `/classes/${id}`, {
-        feeType: 'monthly',
-        feeAmount: 800_000,
-      });
-      expect(fee.statusCode, fee.body).toBe(200);
-      const { studentId } = await newStudent(B);
-      await enroll(B, id, studentId, addMonths(today, -1));
-      expect((await call(B, 'POST', `/classes/${id}/archive`)).statusCode).toBe(
+    // Lưu trữ thật qua API (mốc từ `now()` của DB), rồi lùi `archived_at` và `left_on` cùng một khoảng để mô phỏng lưu trữ
+    // vào ngày `on` của tháng trước: giữ nguyên quan hệ `left_on` = ngày lưu trữ + 1 do code tạo ra.
+    it.each([
+      ['giữa tháng', 15],
+      ['ngày 1', 1],
+    ])(
+      'billing: lưu trữ %s → kỳ đó vẫn có hóa đơn (theo tháng tính đủ), kỳ sau không',
+      async (_label, day) => {
+        const B = await mk();
+        const prev = addMonths(today, -1);
+        const on = addDays(prev, day - 1);
+        const id = await newClass(B, { startDate: addMonths(today, -2) });
+        const fee = await call(B, 'PATCH', `/classes/${id}`, {
+          feeType: 'monthly',
+          feeAmount: 800_000,
+        });
+        expect(fee.statusCode, fee.body).toBe(200);
+        const { studentId } = await newStudent(B);
+        await enroll(B, id, studentId, addMonths(today, -2));
+        expect(
+          (await call(B, 'POST', `/classes/${id}/archive`)).statusCode,
+        ).toBe(200);
+        const shift = (Date.parse(today) - Date.parse(on)) / DAY;
+        await q(
+          `update classes set archived_at = archived_at - make_interval(days => $2) where id = $1`,
+          [id, shift],
+        );
+        await q(
+          `update enrollments set left_on = left_on - $2::int where class_id = $1`,
+          [id, shift],
+        );
+        expect(
+          await q(
+            `select left_on::text l from enrollments where class_id = $1`,
+            [id],
+          ),
+        ).toEqual([{ l: addDays(on, 1) }]);
+
+        for (const m of [monthStart, addMonths(today, 1)]) {
+          job.clock = () => closeAt(m);
+          await job.run(closeAt(m));
+        }
+        const invoices = await q(
+          `select p.period_month::text m, i.total_amount::int amt from invoices i
+             join billing_periods p on p.id = i.period_id where i.tenant_id = $1 order by p.period_month`,
+          [B.tenantId],
+        );
+        // `left_on` loại trừ = ngày lưu trữ + 1: kể cả lưu trữ ngày 1, kỳ đó còn một ngày học nên vẫn có hóa đơn.
+        expect(invoices).toEqual([{ m: prev, amt: 800_000 }]);
+      },
+    );
+
+    it('buổi trong ngày lưu trữ: danh sách điểm danh vẫn có học viên', async () => {
+      const id = await newClass(A);
+      const { studentId } = await newStudent(A);
+      await enroll(A, id, studentId, addDays(today, -7));
+      const sessionId = randomUUID();
+      await q(
+        `insert into sessions (id, tenant_id, class_id, session_date, starts_at, ends_at, status)
+         values ($1, $2, $3, $4, $5, $6, 'planned')`,
+        [
+          sessionId,
+          A.tenantId,
+          id,
+          today,
+          `${today}T00:00:00Z`,
+          `${today}T01:00:00Z`,
+        ],
+      );
+      expect((await call(A, 'POST', `/classes/${id}/archive`)).statusCode).toBe(
         200,
       );
-
-      const next = addMonths(today, 1);
-      job.clock = () => closeAt(next);
-      await job.run(closeAt(next));
-      job.clock = () => closeAt(addMonths(today, 2));
-      await job.run(closeAt(addMonths(today, 2)));
-      const invoices = await q(
-        `select p.period_month::text m, i.total_amount::int amt from invoices i
-           join billing_periods p on p.id = i.period_id where i.tenant_id = $1 order by p.period_month`,
-        [B.tenantId],
-      );
-      // `left_on` loại trừ: lưu trữ đúng ngày 1 thì kỳ đó không còn ngày học nào → không có hóa đơn.
-      expect(invoices).toEqual(
-        today > monthStart ? [{ m: monthStart, amt: 800_000 }] : [],
-      );
+      const got = await call(A, 'GET', `/sessions/${sessionId}/attendance`);
+      expect(got.statusCode, got.body).toBe(200);
+      expect(
+        got.json().items.map((i: { studentId: string }) => i.studentId),
+      ).toEqual([studentId]);
     });
   });
 
@@ -198,7 +247,11 @@ describe('[tenant-isolation] lưu trữ lớp đóng ghi danh, lớp chỉ đọ
       sharedGuardianId: string;
       planned: string[];
       cancelled: string;
+      /** Bắt đầu sau lúc Pro hết hạn. */
       todaySession: string;
+      /** Bắt đầu trước lúc Pro hết hạn (giáo viên điểm danh offline khi còn Pro). */
+      preExpirySession: string;
+      periodEnd: string;
     };
 
     beforeAll(async () => {
@@ -242,23 +295,27 @@ describe('[tenant-isolation] lưu trữ lớp đóng ghi danh, lớp chỉ đọ
       );
       expect(cancel.statusCode, cancel.body).toBe(200);
       w.cancelled = w.planned[2]!;
-      w.todaySession = randomUUID();
-      await q(
-        `insert into sessions (id, tenant_id, class_id, session_date, starts_at, ends_at, status)
-         values ($1, $2, $3, $4, $5, $6, 'planned')`,
-        [
-          w.todaySession,
-          C.tenantId,
-          ro,
-          today,
-          `${today}T00:00:00Z`,
-          `${today}T01:00:00Z`,
-        ],
-      );
-      await q(
-        `update subscriptions set current_period_end = now() - interval '1 minute' where tenant_id = $1`,
+      const [{ end }] = await q(
+        `update subscriptions set current_period_end = now() - interval '1 minute' where tenant_id = $1
+         returning current_period_end::text as end`,
         [C.tenantId],
       );
+      w.periodEnd = end;
+      const insertSession = async (startsAt: string) => {
+        const id = randomUUID();
+        await q(
+          `insert into sessions (id, tenant_id, class_id, session_date, starts_at, ends_at, status)
+           values ($1, $2, $3, ($4::timestamptz at time zone 'Asia/Ho_Chi_Minh')::date, $4, $4::timestamptz + interval '1 hour', 'planned')`,
+          [id, C.tenantId, ro, startsAt],
+        );
+        return id;
+      };
+      const [{ pre, post }] = await q(
+        `select (now() - interval '2 hours')::text pre, now()::text post`,
+        [],
+      );
+      w.preExpirySession = await insertSession(pre);
+      w.todaySession = await insertSession(post);
       expect((await call(C, 'GET', `/classes/${ro}`)).json().readOnly).toBe(
         true,
       );
@@ -357,11 +414,11 @@ describe('[tenant-isolation] lưu trữ lớp đóng ghi danh, lớp chỉ đọ
       );
     });
 
-    it('điểm danh: 200, mọi phần tử rejected READONLY_PLAN_LIMIT, không chuyển đã dạy; canEdit = false', async () => {
-      const res = await call(C, 'POST', '/attendance/sync', {
+    describe('điểm danh lớp chỉ đọc', () => {
+      const batch = (sessionId: string) => ({
         deviceId: randomUUID(),
         deviceTime: new Date().toISOString(),
-        sessionId: w.todaySession,
+        sessionId,
         markSessionTaught: true,
         mutations: [
           {
@@ -373,29 +430,74 @@ describe('[tenant-isolation] lưu trữ lớp đóng ghi danh, lớp chỉ đọ
           },
         ],
       });
-      expect(res.statusCode, res.body).toBe(200);
-      expect(res.json().results).toEqual([
-        expect.objectContaining({
-          result: 'rejected',
-          errorCode: 'READONLY_PLAN_LIMIT',
-        }),
-      ]);
-      expect(
-        await q(`select status from sessions where id = $1`, [w.todaySession]),
-      ).toEqual([{ status: 'planned' }]);
-      expect(
+      const statusOf = async (id: string) =>
+        (await q(`select status from sessions where id = $1`, [id]))[0];
+      const canEdit = async (id: string) => {
+        const got = await call(C, 'GET', `/sessions/${id}/attendance`);
+        expect(got.statusCode, got.body).toBe(200);
+        return got.json().canEdit as boolean;
+      };
+      let postBatch: ReturnType<typeof batch>;
+
+      it('buổi bắt đầu sau lúc hết Pro: 200, mọi phần tử rejected READONLY_PLAN_LIMIT, không chuyển đã dạy; canEdit = false', async () => {
+        postBatch = batch(w.todaySession);
+        const res = await call(C, 'POST', '/attendance/sync', postBatch);
+        expect(res.statusCode, res.body).toBe(200);
+        expect(res.json().results).toEqual([
+          expect.objectContaining({
+            result: 'rejected',
+            errorCode: 'READONLY_PLAN_LIMIT',
+          }),
+        ]);
+        expect(await statusOf(w.todaySession)).toEqual({ status: 'planned' });
+        expect(
+          await q(
+            `select count(*)::int n from attendance where session_id = $1`,
+            [w.todaySession],
+          ),
+        ).toEqual([{ n: 0 }]);
+        expect(await canEdit(w.todaySession)).toBe(false);
+      });
+
+      it('buổi bắt đầu trước lúc hết Pro (ghi offline khi còn Pro): applied, chuyển đã dạy; canEdit = true', async () => {
+        expect(await canEdit(w.preExpirySession)).toBe(true);
+        const res = await call(
+          C,
+          'POST',
+          '/attendance/sync',
+          batch(w.preExpirySession),
+        );
+        expect(res.statusCode, res.body).toBe(200);
+        expect(res.json().results).toEqual([
+          expect.objectContaining({ result: 'applied' }),
+        ]);
+        expect(await statusOf(w.preExpirySession)).toEqual({
+          status: 'taught',
+        });
+      });
+
+      it('nâng cấp lại gói rồi gửi lại đúng lô đã bị từ chối → applied', async () => {
         await q(
-          `select count(*)::int n from attendance where session_id = $1`,
-          [w.todaySession],
-        ),
-      ).toEqual([{ n: 0 }]);
-      const got = await call(
-        C,
-        'GET',
-        `/sessions/${w.todaySession}/attendance`,
-      );
-      expect(got.statusCode, got.body).toBe(200);
-      expect(got.json().canEdit).toBe(false);
+          `update subscriptions set current_period_end = now() + interval '30 days' where tenant_id = $1`,
+          [C.tenantId],
+        );
+        try {
+          expect(await canEdit(w.todaySession)).toBe(true);
+          const res = await call(C, 'POST', '/attendance/sync', postBatch);
+          expect(res.statusCode, res.body).toBe(200);
+          expect(res.json().results).toEqual([
+            expect.objectContaining({ result: 'applied' }),
+          ]);
+          expect(await statusOf(w.todaySession)).toEqual({
+            status: 'taught',
+          });
+        } finally {
+          await q(
+            `update subscriptions set current_period_end = $2 where tenant_id = $1`,
+            [C.tenantId, w.periodEnd],
+          );
+        }
+      });
     });
 
     it('tenant khác gọi lên lớp/buổi của C → 404, không lộ chỉ đọc', async () => {

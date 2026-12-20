@@ -96,7 +96,7 @@ export const sessionAttendanceSchema = z
     sessionStatus: sessionStatusSchema,
     canEdit: z.boolean().meta({
       description:
-        'false khi buổi quá 7 ngày theo ngày buổi học, buổi đã hủy hoặc lớp chỉ đọc vì vượt gói (`Class.readOnly`): chỉ xem',
+        'false khi buổi quá 7 ngày theo ngày buổi học, buổi đã hủy hoặc lớp chỉ đọc vì vượt gói (`Class.readOnly`) mà buổi bắt đầu từ lúc kỳ Pro/dùng thử cuối hết hạn trở đi: chỉ xem',
     }),
     editableUntil: z.iso.datetime({ offset: true }).meta({
       description:
@@ -239,7 +239,7 @@ export const attendanceMutationResultSchema = z
     }),
     errorCode: z.enum(MUTATION_ERROR_CODES).optional().meta({
       description:
-        'Chỉ có khi `rejected`. NOT_FOUND: học viên của tenant khác và học viên không thuộc lớp của buổi cho cùng kết quả, không phân biệt được. READONLY_PLAN_LIMIT: lớp của buổi (hoặc học viên) đang chỉ đọc vì vượt gói; lỗi vĩnh viễn, app không gửi lại mà mở màn nâng cấp gói.',
+        'Chỉ có khi `rejected`. NOT_FOUND: học viên của tenant khác và học viên không thuộc lớp của buổi cho cùng kết quả, không phân biệt được. READONLY_PLAN_LIMIT: lớp của buổi (hoặc học viên) đang chỉ đọc vì vượt gói và buổi bắt đầu từ lúc kỳ Pro/dùng thử cuối hết hạn; app giữ lô, mở màn nâng cấp gói và gửi lại cùng lô sau khi nâng cấp (khi đó được áp dụng).',
     }),
     current: attendanceCurrentSchema.optional().meta({
       description: 'Bản đang lưu trên server; có khi `stale` và `duplicate`',

@@ -2,6 +2,12 @@
 
 `contracts/openapi.json` sinh từ schema zod bằng `pnpm openapi:gen`; file này ghi endpoint thêm mới theo sprint. Chỉ thêm, không đổi endpoint cũ (CI chặn bằng `oasdiff`).
 
+## Lưu trữ tính hết ngày lưu trữ, ân hạn điểm danh lớp chỉ đọc, báo đổi kỳ hạn lớp (quyết định PO; chỉ đổi hành vi và mô tả, không đổi schema)
+
+- `POST /classes/{id}/archive`: ghi danh mở được đóng với `leftOn` = ngày lưu trữ **+ 1** theo giờ tenant (trước đây = ngày lưu trữ). `leftOn` loại trừ nên buổi dạy trong ngày lưu trữ vẫn tính phí (theo buổi) và danh sách điểm danh của buổi đó vẫn còn học viên. Ghi danh có `joinedOn` sau ngày đó thì `leftOn` = `joinedOn`. Lưu trữ ngày 1 nay vẫn có hóa đơn tháng đó (có một ngày học); kỳ sau không sinh phí.
+- Điểm danh lớp chỉ đọc có ân hạn: buổi có `startsAt` **trước** lúc lớp thành chỉ đọc (= `currentPeriodEnd` của kỳ Pro/dùng thử cuối đã hết, giờ server) vẫn ghi được như lớp thường (`POST /attendance/sync` áp dụng, `markSessionTaught` có hiệu lực; `GET /sessions/{id}/attendance` `canEdit` theo cửa sổ 7 ngày như thường). Buổi bắt đầu từ mốc đó trở đi: như cũ, HTTP 200 và mọi phần tử `rejected` + `READONLY_PLAN_LIMIT`, `canEdit = false`. Tenant chưa từng có Pro không có ân hạn. `READONLY_PLAN_LIMIT` theo phần tử KHÔNG còn là lỗi vĩnh viễn: app giữ lô, mở màn nâng cấp, sau khi nâng cấp gửi lại cùng lô (cùng `clientMutationId`) sẽ được áp dụng.
+- `PATCH /classes/{id}` đổi `startDate`/`endDate` làm buổi tương lai thật sự đổi → ghi outbox `schedule_rules_changed` (cùng giao dịch, cùng payload và consumer với `PUT /classes/{id}/schedule-rules`, mỗi phụ huynh một thông báo gộp). `dryRun` và PATCH không làm đổi buổi nào thì không phát sinh gì.
+
 ## Thông báo đổi lịch cho phụ huynh (US-2.2; chỉ thêm, không đổi schema, `oasdiff breaking` sạch)
 
 - `schedule_changed` (dời, hủy, buổi bù) nay có consumer: mỗi phụ huynh đã kích hoạt tài khoản của học viên đang học lớp nhận một thông báo + push (chữ khay chung "Lịch học thay đổi", `data` chỉ `notificationId`, `type`). Payload như `scheduleChangedPayloadSchema` đã khai (`previousStartsAt` chỉ có khi dời). Phụ huynh nhiều con trong lớp chỉ nhận một tin.

@@ -148,6 +148,27 @@ export class PlanService {
   }
 
   /**
+   * Điểm danh buổi bắt đầu lúc `startsAt` có ghi được không theo gói: lớp không chỉ đọc, hoặc chỉ đọc nhưng buổi bắt đầu
+   * TRƯỚC lúc lớp thành chỉ đọc (giáo viên điểm danh offline khi còn Pro). Lúc thành chỉ đọc = `current_period_end` của kỳ
+   * Pro/dùng thử cuối đã hết (giờ server, không tin giờ thiết bị). Tenant chưa từng có kỳ (`free`) → không ân hạn.
+   * shortcut: lớp thành chỉ đọc muộn hơn hạn kỳ (vd. lớp cũ hơn được khôi phục sau khi hết hạn) vẫn lấy hạn kỳ làm mốc.
+   */
+  async classWritableAt(
+    tx: Tx,
+    tenantId: string,
+    classId: string,
+    startsAt: Date,
+  ): Promise<boolean> {
+    if (!(await this.readOnlyClassIds(tx, tenantId)).has(classId)) return true;
+    const { sub, status } = await this.load(tx, tenantId, new Date());
+    return (
+      status === 'expired' &&
+      sub.currentPeriodEnd !== null &&
+      startsAt.getTime() < sub.currentPeriodEnd.getTime()
+    );
+  }
+
+  /**
    * Lời mời phụ huynh: học viên còn ghi danh mở mà MỌI lớp đều chỉ đọc → 402 `READONLY_PLAN_LIMIT`. Học viên chưa/không còn
    * học lớp nào vẫn mời được (không gắn với lớp chỉ đọc nào).
    */
