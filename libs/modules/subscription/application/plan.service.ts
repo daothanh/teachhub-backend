@@ -86,6 +86,16 @@ export class PlanService {
     return { classes: c?.n ?? 0, students: s?.n ?? 0 };
   }
 
+  /**
+   * Khóa hạn mức của tenant tới hết giao dịch: hai request song song của cùng tenant nối đuôi nhau, nếu không cả hai
+   * cùng đếm thấy còn chỗ. Khóa advisory xact tái nhập được nên gọi trước rồi `assertCanAdd` gọi lại vẫn an toàn.
+   */
+  async lockLimits(tx: Tx, tenantId: string): Promise<void> {
+    await tx.execute(
+      sql`select pg_advisory_xact_lock(hashtextextended(${'plan-limit:' + tenantId}, 0))`,
+    );
+  }
+
   /** Chặn tạo thêm lớp/học sinh vượt giới hạn gói (US-0.7 AC1, AC2, AC4): 402 `PLAN_LIMIT_EXCEEDED`. */
   async assertCanAdd(
     tx: Tx,
@@ -93,10 +103,7 @@ export class PlanService {
     kind: 'classes' | 'students',
     adding = 1,
   ): Promise<void> {
-    // Hai request song song của cùng tenant nối đuôi nhau, nếu không cả hai cùng đếm thấy còn chỗ.
-    await tx.execute(
-      sql`select pg_advisory_xact_lock(hashtextextended(${'plan-limit:' + tenantId}, 0))`,
-    );
+    await this.lockLimits(tx, tenantId);
     const { limits } = await this.load(tx, tenantId, new Date());
     const feature =
       kind === 'classes' ? 'max_active_classes' : 'max_active_students';

@@ -266,10 +266,15 @@ export class BillingCloseJob {
     const [known] = await t.select().from(billingPeriods).where(periodWhere);
     if (known && !period.isCloseDay) return NONE;
 
-    const classRows = await t
-      .select()
-      .from(classes)
-      .where(and(eq(classes.tenantId, tenantId), isNotNull(classes.feeType)));
+    // Lớp lưu trữ trước kỳ này không sinh phí mới; kỳ chứa ngày lưu trữ (giờ tenant) vẫn tính như thường.
+    const classRows = (
+      await t
+        .select()
+        .from(classes)
+        .where(and(eq(classes.tenantId, tenantId), isNotNull(classes.feeType)))
+    ).filter(
+      (c) => !c.archivedAt || localDate(c.archivedAt, tz) >= period.periodMonth,
+    );
     if (!classRows.length) return NONE;
     const classIds = classRows.map((c) => c.id);
     const courseIds = classRows

@@ -178,7 +178,8 @@ export class StudentsService {
         and(
           eq(students.tenantId, tenantId),
           ne(students.status, 'left'),
-          sql`${students.fullNameUnaccent} in (${sql.join(names.map(normalized), sql`, `)})`,
+          // Gộp khoảng trắng như `identityKey`: tên lưu "Nguyễn  An" vẫn khớp dòng nhập "Nguyễn An".
+          sql`regexp_replace(${students.fullNameUnaccent}, '\\s+', ' ', 'g') in (${sql.join(names.map(normalized), sql`, `)})`,
         ),
       )
       .orderBy(desc(students.createdAt), desc(students.id));
@@ -241,7 +242,11 @@ export class StudentsService {
 
     if (body.guardians !== undefined) {
       const existing = await tx
-        .select({ id: guardians.id })
+        .select({
+          id: guardians.id,
+          phone: guardians.phone,
+          email: guardians.email,
+        })
         .from(guardians)
         .where(
           and(
@@ -280,7 +285,15 @@ export class StudentsService {
             ),
           );
       }
+      const contactChanged: string[] = [];
       for (const g of plan.toUpdate) {
+        const before = existing.find((e) => e.id === g.id);
+        if (
+          before &&
+          (before.phone !== (g.phone ?? null) ||
+            before.email !== (g.email ?? null))
+        )
+          contactChanged.push(g.id);
         // Lọc cả tenant_id và student_id: id của học viên/tenant khác không bao giờ khớp.
         await tx
           .update(guardians)
@@ -299,6 +312,18 @@ export class StudentsService {
             ),
           );
       }
+      // Đổi SĐT/email = lời mời cũ có thể đã gửi tới người khác: thu hồi như khi gỡ phụ huynh.
+      if (contactChanged.length)
+        await tx
+          .update(invites)
+          .set({ status: 'revoked', revokedAt: sql`now()` })
+          .where(
+            and(
+              eq(invites.tenantId, tenantId),
+              inArray(invites.guardianId, contactChanged),
+              eq(invites.status, 'pending'),
+            ),
+          );
       await this.insertGuardians(tx, tenantId, id, plan.toCreate);
     }
 

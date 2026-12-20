@@ -1037,6 +1037,45 @@ describe('billing: job billing.close + API kỳ thu, hóa đơn, điều chỉnh
     expect(await periodsOf(J)).toHaveLength(3);
   });
 
+  it('A1: lớp theo tháng lưu trữ trong kỳ M vẫn tính kỳ M, từ kỳ M+1 không sinh hóa đơn (ngày lưu trữ theo giờ tenant)', async () => {
+    const L = await seedTenant(t.worker);
+    const [dec, jan, s1, s2] = [
+      randomUUID(),
+      randomUUID(),
+      randomUUID(),
+      randomUUID(),
+    ];
+    await addClass(L, dec, 'L-Văn', ['monthly', 700_000, null]);
+    await addClass(L, jan, 'L-Toán', ['monthly', 800_000, null]);
+    await addStudent(L, s1, 'Lâm');
+    await addStudent(L, s2, 'Long');
+    await enroll(L, dec, s1);
+    await enroll(L, jan, s2);
+    // L-Văn lưu trữ 15/12/2026; L-Toán lưu trữ 20:00Z 31/12 = 03:00 ngày 01/01/2027 giờ VN → thuộc kỳ 01/2027.
+    await q(
+      `update classes set status = 'archived', archived_at = $2 where id = $1`,
+      [dec, '2026-12-15T03:00:00Z'],
+    );
+    await q(
+      `update classes set status = 'archived', archived_at = $2 where id = $1`,
+      [jan, '2026-12-31T20:00:00Z'],
+    );
+    await job.run(new Date('2026-12-31T19:00:00Z'));
+    await job.run(new Date('2027-03-10T05:00:00Z'));
+    expect(
+      await q(
+        `select p.period_month::text m, s.full_name, i.total_amount::int amt from invoices i
+           join billing_periods p on p.id = i.period_id join students s on s.id = i.student_id
+          where i.tenant_id = $1 order by p.period_month, i.total_amount desc`,
+        [L.tenantId],
+      ),
+    ).toEqual([
+      { m: '2026-12-01', full_name: 'Long', amt: 800_000 },
+      { m: '2026-12-01', full_name: 'Lâm', amt: 700_000 },
+      { m: '2027-01-01', full_name: 'Long', amt: 800_000 },
+    ]);
+  });
+
   it('S6 (issue #179): đổi trạng thái ≥ 2 lần sau cuối kỳ khi catch-up xét đúng theo từng kỳ; cả lần chạy chỉ MỘT sự kiện billing_drafts_ready, hẹn 07:00', async () => {
     const M = await seedTenant(t.worker);
     const [mon, per, sA, sB] = [

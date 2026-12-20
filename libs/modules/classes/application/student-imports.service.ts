@@ -41,6 +41,9 @@ export class StudentImportsService {
     const checked = validateImportRows(body.rows, today);
     const ok = checked.filter((c) => c.clean);
 
+    // Commit khóa hạn mức TRƯỚC khi tra hồ sơ trùng: hai lần commit song song cùng file nối đuôi nhau, lần sau thấy
+    // học viên lần trước vừa tạo là `existing` thay vì tạo trùng.
+    if (body.commit) await this.planService.lockLimits(tx, ctx.tenantId);
     const found = await this.students.findByIdentity(
       tx,
       ctx.tenantId,

@@ -188,6 +188,43 @@ describe('student-imports API', () => {
     expect(again.json()).toMatchObject({ created: 0, enrolled: 0 });
   });
 
+  it('A3: hai lần commit song song cùng các dòng → mỗi học viên chỉ tạo một lần, lần sau thấy hồ sơ đã có', async () => {
+    const C = await mk();
+    const c = await newClass(C);
+    const rows = Array.from({ length: 20 }, (_, i) => ({
+      row: i + 1,
+      fullName: `Song Song ${i + 1}`,
+      dob: '2012-03-04',
+    }));
+    const res = await Promise.all([
+      imp(C, c, rows, true),
+      imp(C, c, rows, true),
+    ]);
+    for (const r of res) expect(r.statusCode, r.body).toBe(200);
+    expect(res.map((r) => r.json().created).sort((a, b) => a - b)).toEqual([
+      0, 20,
+    ]);
+    expect(await counts(C)).toMatchObject({ students: 20, enrollments: 20 });
+  });
+
+  it('A4: hồ sơ lưu tên nhiều khoảng trắng vẫn khớp dòng nhập đã gộp khoảng trắng', async () => {
+    const C = await mk();
+    const c = await newClass(C);
+    const id = randomUUID();
+    await t.worker.query(
+      `insert into students (id, tenant_id, full_name, dob) values ($1, $2, 'Khoảng  Trắng', '2012-03-04')`,
+      [id, C.tenantId],
+    );
+    const res = await imp(C, c, [
+      { row: 1, fullName: 'Khoảng Trắng', dob: '2012-03-04' },
+    ]);
+    expect(res.statusCode, res.body).toBe(200);
+    expect(res.json().rows[0]).toMatchObject({
+      status: 'existing',
+      studentId: id,
+    });
+  });
+
   it('commit còn dòng lỗi → 422, không ghi gì', async () => {
     const c = await newClass(A);
     const before = await counts(A);
