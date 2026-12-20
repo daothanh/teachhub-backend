@@ -30,6 +30,7 @@ import {
 import { TxService } from '@teachhub/db';
 import { Idempotency } from '@teachhub/infra';
 import { RequiresRole } from '@teachhub/modules/identity';
+import { RequiresWritableClass } from '@teachhub/modules/subscription';
 import { ClassesService } from '../application/classes.service.js';
 import { EnrollmentsService } from '../application/enrollments.service.js';
 import { StudentImportsService } from '../application/student-imports.service.js';
@@ -109,7 +110,7 @@ export class ClassesController {
   @ApiOperation({
     summary: 'Tạo lớp (US-1.1 AC1, AC2)',
     description:
-      'Bắt buộc tên, môn, khối, hình thức, ngày bắt đầu; địa điểm bắt buộc với lớp tại chỗ; ngày kết thúc không nhỏ hơn ngày bắt đầu. Sai → 422 `VALIDATION_FAILED` kèm `errors` theo trường. ' +
+      'Bắt buộc tên, môn, khối, hình thức, ngày bắt đầu; địa điểm không bắt buộc (kể cả lớp tại chỗ); ngày kết thúc không nhỏ hơn ngày bắt đầu. Sai → 422 `VALIDATION_FAILED` kèm `errors` theo trường. ' +
       'Lịch lặp đặt riêng ở `PUT /classes/{id}/schedule-rules`. Phản hồi là lớp kèm `warnings` (không chặn): lớp khối 1 đến 5 môn văn hóa có `TT29_PRIMARY_ACADEMIC` (US-9.3 AC1), xác nhận qua `POST /classes/{id}/warning-acknowledgements`; môn nghệ thuật, thể thao, kỹ năng sống không cảnh báo (nhận diện theo tên môn). ' +
       'Hết hạn mức gói → 402 `PLAN_LIMIT_EXCEEDED`.',
   })
@@ -140,8 +141,10 @@ export class ClassesController {
       'Đổi ngày bắt đầu hoặc kết thúc thì buổi dự kiến tương lai được đối chiếu lại trong cùng giao dịch. Lớp đã lưu trữ → 409 `CONFLICT_STALE`. ' +
       'Lớp đã có buổi điểm danh (`firstAttendedOn` khác null) mà đổi `startDate` → 409 `CLASS_HAS_ATTENDANCE`. ' +
       'Gửi trường học phí thì phản hồi có `feeChange` (cũ → mới, kỳ áp dụng, số mức riêng; Figma J06); `feeOverrides: clear` xóa mức riêng của học viên. ' +
-      '`dryRun: true` = xem trước: chạy đúng logic rồi hủy giao dịch, không ghi gì và không lưu `Idempotency-Key` (không cần gửi; lần gọi thật vẫn bắt buộc), cùng mã lỗi như lần gọi thật.',
+      '`dryRun: true` = xem trước: chạy đúng logic rồi hủy giao dịch, không ghi gì và không lưu `Idempotency-Key` (không cần gửi; lần gọi thật vẫn bắt buộc), cùng mã lỗi như lần gọi thật. ' +
+      'Lớp chỉ đọc (`readOnly`, vượt gói) → 402 `READONLY_PLAN_LIMIT`, trừ `dryRun` (chỉ đọc) và `POST /classes/{id}/archive` (vẫn cho lưu trữ).',
   })
+  @RequiresWritableClass('class', (b) => b.dryRun === true)
   @ApiOkResponse({ standardSchema: classUpdatedSchema })
   @ApiIdempotencyKey(false)
   @ApiErrors(
@@ -172,7 +175,8 @@ export class ClassesController {
   @HttpCode(200)
   @ApiOperation({
     summary: 'Lưu trữ lớp (US-1.1 AC3)',
-    description: 'Lớp đã lưu trữ thì gọi lại vẫn 200, trả lớp hiện tại.',
+    description:
+      'Lớp đã lưu trữ thì gọi lại vẫn 200, trả lớp hiện tại. Cùng giao dịch: đóng mọi ghi danh đang mở của lớp với `leftOn` = ngày lưu trữ theo giờ tenant (ghi danh vào sau hôm nay thì `leftOn` = `joinedOn`), ghi `audit_logs`. Kỳ học phí chứa ngày lưu trữ vẫn tính như thường (theo buổi: chỉ buổi trước `leftOn`), các kỳ sau không sinh phí. Lớp chỉ đọc (`readOnly`) vẫn lưu trữ được.',
   })
   @ApiOkResponse({ standardSchema: classSchema })
   @ApiIdempotencyKey()
@@ -211,7 +215,7 @@ export class ClassesController {
     summary: 'Ghi danh học viên có sẵn vào lớp (US-1.4 AC3)',
     description:
       'Dùng chung hồ sơ `students`, không tạo bản trùng. Học viên đã ghi danh mở ở lớp này → 200 với ghi danh sẵn có. ' +
-      'Lớp đã lưu trữ hoặc học viên đã nghỉ (`left`) → 409 `CONFLICT_STALE`. Hết hạn mức gói → 402.',
+      'Lớp đã lưu trữ hoặc học viên đã nghỉ (`left`) → 409 `CONFLICT_STALE`. Hết hạn mức gói → 402. Lớp chỉ đọc (`readOnly`) → 402 `READONLY_PLAN_LIMIT`.',
   })
   @ApiCreatedResponse({ standardSchema: enrollmentSchema })
   @ApiOkResponse({
@@ -221,6 +225,8 @@ export class ClassesController {
   @ApiIdempotencyKey()
   @ApiErrors('VALIDATION_FAILED', 'NOT_FOUND', 'CONFLICT_STALE')
   @ApiPlanLimitExceeded()
+  // Dưới `ApiPlanLimitExceeded`: khai 402 của nó (có `details`) được giữ trong OpenAPI.
+  @RequiresWritableClass('class')
   enroll(
     @Ctx() ctx: RequestContext,
     @Req() req: FastifyRequest,
@@ -242,12 +248,14 @@ export class ClassesController {
       'App tự đọc file rồi gửi các dòng (1 đến 1.000). `commit` mặc định `false` = xem trước, không ghi gì: mỗi dòng có `status` (`new`, `existing`, `already_enrolled`, `invalid`) và `errors` tiếng Việt; lỗi từng dòng KHÔNG làm 422. ' +
       '`commit: true`: còn dòng `invalid` → 422 `VALIDATION_FAILED` (không ghi gì; app bỏ hoặc sửa dòng lỗi rồi gửi lại); vượt hạn mức gói → 402 `PLAN_LIMIT_EXCEEDED`; lớp đã lưu trữ → 409 `CONFLICT_STALE`. ' +
       'Ghi trong một giao dịch: tạo học viên `new` (kèm phụ huynh nếu có SĐT), dùng lại hồ sơ `existing` (US-1.4 AC3), ghi danh cả hai vào lớp. Gửi lại cùng `Idempotency-Key` → phát lại kết quả. ' +
-      'Lỗi cấp request (422): `rows` rỗng hoặc quá 1.000, `row` trùng nhau, sai kiểu dữ liệu.',
+      'Lỗi cấp request (422): `rows` rỗng hoặc quá 1.000, `row` trùng nhau, sai kiểu dữ liệu. Lớp chỉ đọc (`readOnly`): `commit: true` → 402 `READONLY_PLAN_LIMIT`, xem trước vẫn chạy.',
   })
   @ApiOkResponse({ standardSchema: studentImportResultSchema })
   @ApiIdempotencyKey()
   @ApiErrors('VALIDATION_FAILED', 'NOT_FOUND', 'CONFLICT_STALE')
   @ApiPlanLimitExceeded()
+  // Dưới `ApiPlanLimitExceeded`: khai 402 của nó (có `details`) được giữ trong OpenAPI.
+  @RequiresWritableClass('class', (b) => b.commit !== true)
   importStudents(
     @Ctx() ctx: RequestContext,
     @Req() req: FastifyRequest,

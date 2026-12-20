@@ -31,6 +31,7 @@ import {
   writeAudit,
 } from '@teachhub/db';
 import {
+  localDate,
   ScheduleRulesReader,
   ScheduleService,
 } from '@teachhub/modules/schedule';
@@ -406,7 +407,11 @@ export class ClassesService {
     }
   }
 
-  /** Gọi lại trên lớp đã lưu trữ vẫn trả lớp hiện tại (không đổi `archivedAt`). */
+  /**
+   * Gọi lại trên lớp đã lưu trữ vẫn trả lớp hiện tại (không đổi `archivedAt`, không đụng ghi danh). Lần đầu: đóng mọi ghi danh
+   * mở với `left_on` = ngày lưu trữ theo giờ tenant (quyết định PO); ghi danh vào sau hôm nay thì `left_on` = `joined_on`
+   * (CHECK `left_on >= joined_on`). `left_on` loại trừ: billing không tính buổi từ ngày này.
+   */
   async archive(tx: Tx, tenantId: string, id: string): Promise<Class> {
     const [row] = await tx
       .update(classes)
@@ -419,8 +424,33 @@ export class ClassesService {
         ),
       )
       .returning();
-    if (row) return (await this.hydrate(tx, tenantId, [row]))[0]!;
-    return this.get(tx, tenantId, id);
+    if (!row) return this.get(tx, tenantId, id);
+    const today = localDate(
+      row.archivedAt!,
+      await this.schedule.timezone(tx, tenantId),
+    );
+    const closed = await tx
+      .update(enrollments)
+      .set({ leftOn: sql`greatest(${enrollments.joinedOn}, ${today}::date)` })
+      .where(
+        and(
+          eq(enrollments.tenantId, tenantId),
+          eq(enrollments.classId, id),
+          isNull(enrollments.leftOn),
+        ),
+      )
+      .returning({ id: enrollments.id, leftOn: enrollments.leftOn });
+    for (const e of closed) {
+      await writeAudit(tx, {
+        tenantId,
+        entity: 'enrollments',
+        entityId: e.id,
+        action: 'update',
+        before: { leftOn: null },
+        after: { leftOn: e.leftOn, reason: 'class_archived' },
+      });
+    }
+    return (await this.hydrate(tx, tenantId, [row]))[0]!;
   }
 
   /** Ghép `enrolledCount` (ghi danh mở, học viên chưa nghỉ) và `scheduleRules` (qua cổng của module schedule). */

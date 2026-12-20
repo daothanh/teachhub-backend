@@ -61,7 +61,7 @@ export class AttendanceController {
     summary: 'Danh sách điểm danh của một buổi (US-3.1, US-3.3)',
     description:
       'Trả học viên đang học của lớp kèm trạng thái đã ghi (`null` nếu chưa). Chỉ trả họ tên, trạng thái, ghi chú; không trả liên hệ hay phụ huynh. ' +
-      'Buổi quá 7 ngày (tính theo ngày buổi học, múi giờ tenant) hoặc buổi đã hủy: `canEdit = false`, `editableUntil` cho biết hạn. Buổi của tenant khác → 404.',
+      'Buổi quá 7 ngày (tính theo ngày buổi học, múi giờ tenant), buổi đã hủy hoặc lớp chỉ đọc vì vượt gói: `canEdit = false`, `editableUntil` cho biết hạn. Buổi của tenant khác → 404.',
   })
   @ApiOkResponse({ standardSchema: sessionAttendanceSchema })
   @ApiErrors('NOT_FOUND')
@@ -79,7 +79,7 @@ export class AttendanceController {
     description:
       'Một đường chung cho lưu online, đồng bộ offline và sửa sau (không có PATCH riêng). Tối đa 500 mutation, một buổi mỗi lô. ' +
       'Kết quả theo từng phần tử, HTTP 200 kể cả khi có phần tử `rejected`/`stale`. ' +
-      '`clientMutationId` đã nhận → `duplicate`; bản trên server mới hơn (LWW theo `clientUpdatedAt`, có hiệu chỉnh lệch đồng hồ) → `stale`; buổi quá 7 ngày → `rejected` kèm `ATTENDANCE_EDIT_WINDOW_CLOSED`. ' +
+      '`clientMutationId` đã nhận → `duplicate`; bản trên server mới hơn (LWW theo `clientUpdatedAt`, có hiệu chỉnh lệch đồng hồ) → `stale`; buổi quá 7 ngày → `rejected` kèm `ATTENDANCE_EDIT_WINDOW_CLOSED`; lớp chỉ đọc vì vượt gói (`Class.readOnly`) → mọi phần tử `rejected` kèm `READONLY_PLAN_LIMIT` và `markSessionTaught` bị bỏ qua (không 402 cả lô). ' +
       'Lỗi cả lô: buổi không có → 404 `NOT_FOUND`, buổi đã hủy → 409 `SESSION_CANCELLED`; client đánh dấu lô lỗi, giữ lại cho người dùng xem và không retry vô hạn. Báo vắng cho phụ huynh gửi sau commit, qua outbox.',
   })
   @ApiOkResponse({ standardSchema: attendanceSyncResultSchema })

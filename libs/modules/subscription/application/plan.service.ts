@@ -1,10 +1,11 @@
 import { Injectable } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { and, asc, count, eq, sql } from 'drizzle-orm';
+import { and, asc, count, eq, isNull, sql } from 'drizzle-orm';
 import { AppException, type Env } from '@teachhub/core';
 import {
   bankTransferOrders,
   classes,
+  enrollments,
   planFeatures,
   plans,
   students,
@@ -134,6 +135,41 @@ export class PlanService {
       .orderBy(asc(classes.createdAt), asc(classes.id))
       .offset(limit);
     return new Set(rows.map((r) => r.id));
+  }
+
+  /** Lớp chỉ đọc (`readOnlyClassIds`) → 402 `READONLY_PLAN_LIMIT`; lớp không tồn tại cho qua để caller trả 404. */
+  async assertClassWritable(
+    tx: Tx,
+    tenantId: string,
+    classId: string,
+  ): Promise<void> {
+    if ((await this.readOnlyClassIds(tx, tenantId)).has(classId))
+      throw new AppException('READONLY_PLAN_LIMIT');
+  }
+
+  /**
+   * Lời mời phụ huynh: học viên còn ghi danh mở mà MỌI lớp đều chỉ đọc → 402 `READONLY_PLAN_LIMIT`. Học viên chưa/không còn
+   * học lớp nào vẫn mời được (không gắn với lớp chỉ đọc nào).
+   */
+  async assertStudentWritable(
+    tx: Tx,
+    tenantId: string,
+    studentId: string,
+  ): Promise<void> {
+    const readOnly = await this.readOnlyClassIds(tx, tenantId);
+    if (!readOnly.size) return;
+    const open = await tx
+      .select({ classId: enrollments.classId })
+      .from(enrollments)
+      .where(
+        and(
+          eq(enrollments.tenantId, tenantId),
+          eq(enrollments.studentId, studentId),
+          isNull(enrollments.leftOn),
+        ),
+      );
+    if (open.length && open.every((e) => readOnly.has(e.classId)))
+      throw new AppException('READONLY_PLAN_LIMIT');
   }
 
   /** Feature flag hiệu lực: cờ theo gói, tenant ghi đè (US-0.7 AC4). Khóa không có dòng nào coi là tắt. */
