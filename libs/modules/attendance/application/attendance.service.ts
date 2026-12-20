@@ -19,6 +19,7 @@ import {
   ScheduleService,
   zonedToInstant,
 } from '@teachhub/modules/schedule';
+import { PlanService } from '@teachhub/modules/subscription';
 import {
   addDays,
   asAbsenceReason,
@@ -72,7 +73,10 @@ export interface Actor {
  */
 @Injectable()
 export class AttendanceService {
-  constructor(private readonly schedule: ScheduleService) {}
+  constructor(
+    private readonly schedule: ScheduleService,
+    private readonly plans: PlanService,
+  ) {}
 
   async get(
     tx: Tx,
@@ -140,7 +144,10 @@ export class AttendanceService {
       sessionDate: s.sessionDate,
       startsAt: formatInZone(s.startsAt, tz),
       sessionStatus: s.status as SessionAttendance['sessionStatus'],
-      canEdit: windowOpen && s.status !== 'cancelled',
+      canEdit:
+        windowOpen &&
+        s.status !== 'cancelled' &&
+        (await this.plans.classWritableAt(tx, tenantId, s.classId, s.startsAt)),
       editableUntil: editableUntil(s.sessionDate, tz),
       serverTime: formatInZone(now, tz),
       items,
@@ -185,6 +192,14 @@ export class AttendanceService {
     const tz = await this.schedule.timezone(tx, tenantId);
     const windowOpen = isWithinEditWindow(s.sessionDate, localDate(now, tz));
     const deviceTime = new Date(body.deviceTime);
+    // Lớp chỉ đọc (trừ buổi bắt đầu trước lúc hết gói): từ chối TỪNG phần tử (`READONLY_PLAN_LIMIT`, như học viên chỉ đọc),
+    // không 402 cả lô; app giữ lô và gửi lại sau khi nâng cấp gói.
+    const classReadOnly = !(await this.plans.classWritableAt(
+      tx,
+      tenantId,
+      s.classId,
+      s.startsAt,
+    ));
 
     const roster = await this.roster(tx, tenantId, s.classId, s.sessionDate);
     const rows = await tx
@@ -272,7 +287,7 @@ export class AttendanceService {
         results.push(rejected(m, 'ATTENDANCE_EDIT_WINDOW_CLOSED'));
         continue;
       }
-      if (student.isReadonly) {
+      if (student.isReadonly || classReadOnly) {
         results.push(rejected(m, 'READONLY_PLAN_LIMIT'));
         continue;
       }
@@ -309,7 +324,10 @@ export class AttendanceService {
 
     // Chuyển sang "đã dạy": học viên chưa có dòng mặc định "Có mặt". Buổi đã dạy → bỏ qua cờ (idempotent).
     const taught =
-      body.markSessionTaught && windowOpen && s.status === 'planned';
+      body.markSessionTaught &&
+      windowOpen &&
+      !classReadOnly &&
+      s.status === 'planned';
     if (taught) {
       await tx
         .update(sessions)

@@ -5,6 +5,7 @@ const TYPE_TO_KEY: Record<string, string> = {
   student_absent: 'absence',
   student_absent_correction: 'absence',
   schedule_changed: 'schedule',
+  schedule_rules_changed: 'schedule',
   invoice_issued: 'invoice',
   payment_reminder: 'dunning',
 };

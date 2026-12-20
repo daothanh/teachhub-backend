@@ -31,6 +31,7 @@ import {
   writeAudit,
 } from '@teachhub/db';
 import {
+  localDate,
   ScheduleRulesReader,
   ScheduleService,
 } from '@teachhub/modules/schedule';
@@ -291,15 +292,9 @@ export class ClassesService {
     } else if (cur.feeType !== null && nextType !== cur.feeType) {
       await this.dropOverrideFee(tx, tenantId, id, false);
     }
-    // Đổi kỳ hạn lớp → buổi dự kiến tương lai phải khớp lại (cắt phần quá hạn, sinh phần mở rộng).
+    // Đổi kỳ hạn lớp → buổi dự kiến tương lai phải khớp lại (cắt phần quá hạn, sinh phần mở rộng), buổi đổi thì báo phụ huynh.
     if (row!.startDate !== cur.startDate || row!.endDate !== cur.endDate) {
-      await this.schedule.reconcile(
-        tx,
-        tenantId,
-        row!,
-        new Date(),
-        await this.schedule.timezone(tx, tenantId),
-      );
+      await this.schedule.reconcileAndNotify(tx, tenantId, row!);
     }
     const feeOf = (r: ClassRow) => ({
       feeType: r.feeType as FeeType | null,
@@ -406,7 +401,11 @@ export class ClassesService {
     }
   }
 
-  /** Gọi lại trên lớp đã lưu trữ vẫn trả lớp hiện tại (không đổi `archivedAt`). */
+  /**
+   * Gọi lại trên lớp đã lưu trữ vẫn trả lớp hiện tại (không đổi `archivedAt`, không đụng ghi danh). Lần đầu: đóng mọi ghi danh
+   * mở với `left_on` = ngày lưu trữ + 1 theo giờ tenant (quyết định PO); ghi danh vào sau đó thì `left_on` = `joined_on`
+   * (CHECK `left_on >= joined_on`). `left_on` loại trừ: billing tính tới hết ngày lưu trữ.
+   */
   async archive(tx: Tx, tenantId: string, id: string): Promise<Class> {
     const [row] = await tx
       .update(classes)
@@ -419,8 +418,36 @@ export class ClassesService {
         ),
       )
       .returning();
-    if (row) return (await this.hydrate(tx, tenantId, [row]))[0]!;
-    return this.get(tx, tenantId, id);
+    if (!row) return this.get(tx, tenantId, id);
+    const today = localDate(
+      row.archivedAt!,
+      await this.schedule.timezone(tx, tenantId),
+    );
+    // Ngày lưu trữ + 1: buổi dạy trong ngày lưu trữ vẫn tính phí và còn học viên trong danh sách điểm danh.
+    const closed = await tx
+      .update(enrollments)
+      .set({
+        leftOn: sql`greatest(${enrollments.joinedOn}, ${today}::date + 1)`,
+      })
+      .where(
+        and(
+          eq(enrollments.tenantId, tenantId),
+          eq(enrollments.classId, id),
+          isNull(enrollments.leftOn),
+        ),
+      )
+      .returning({ id: enrollments.id, leftOn: enrollments.leftOn });
+    for (const e of closed) {
+      await writeAudit(tx, {
+        tenantId,
+        entity: 'enrollments',
+        entityId: e.id,
+        action: 'update',
+        before: { leftOn: null },
+        after: { leftOn: e.leftOn, reason: 'class_archived' },
+      });
+    }
+    return (await this.hydrate(tx, tenantId, [row]))[0]!;
   }
 
   /** Ghép `enrolledCount` (ghi danh mở, học viên chưa nghỉ) và `scheduleRules` (qua cổng của module schedule). */

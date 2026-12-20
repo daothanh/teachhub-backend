@@ -2,6 +2,7 @@ import { Injectable } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { and, desc, eq, isNull, sql } from 'drizzle-orm';
 import { AppException, type Env, secretKey, uuidv7 } from '@teachhub/core';
+import { PlanService } from '@teachhub/modules/subscription';
 import { guardians, invites, students, type Tx } from '@teachhub/db';
 import {
   generateShortCode,
@@ -63,7 +64,10 @@ export function toInvite(r: InviteView, now: Date): Invite {
  */
 @Injectable()
 export class InvitesService {
-  constructor(private readonly config: ConfigService<Env, true>) {}
+  constructor(
+    private readonly config: ConfigService<Env, true>,
+    private readonly plans: PlanService,
+  ) {}
 
   async create(
     tx: Tx,
@@ -118,6 +122,7 @@ export class InvitesService {
     g: { id: string; userId: string | null },
   ): Promise<InviteCreated> {
     if (g.userId) throw new AppException('CONFLICT_STALE'); // đã kích hoạt
+    await this.plans.assertStudentWritable(tx, ctx.tenantId, studentId);
     // Vô hiệu lời mời cũ và tạo mới trong cùng giao dịch: không có khoảng hở hai link cùng sống.
     await tx
       .update(invites)

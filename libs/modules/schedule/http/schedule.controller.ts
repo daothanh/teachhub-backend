@@ -28,6 +28,7 @@ import {
 import { TxService } from '@teachhub/db';
 import { Idempotency } from '@teachhub/infra';
 import { RequiresRole } from '@teachhub/modules/identity';
+import { RequiresWritableClass } from '@teachhub/modules/subscription';
 import { ScheduleService } from '../application/schedule.service.js';
 import { SessionChangesService } from '../application/session-changes.service.js';
 import {
@@ -74,6 +75,8 @@ export class ScheduleController {
       'Trùng (thứ + giờ bắt đầu) hoặc giờ bắt đầu + thời lượng vượt 24:00 → 422 `VALIDATION_FAILED`; lớp đã lưu trữ → 409 `CONFLICT_STALE`. ' +
       '`impact` mô tả tác động lên buổi tương lai (Figma J04). `dryRun: true` = xem trước: chạy đúng logic rồi hủy giao dịch, không ghi gì và không lưu `Idempotency-Key` (không cần gửi; lần gọi thật vẫn bắt buộc), cùng mã lỗi như lần gọi thật.',
   })
+  // Lớp chỉ đọc (vượt gói) → 402 `READONLY_PLAN_LIMIT`; `dryRun` chỉ đọc nên cho qua.
+  @RequiresWritableClass('class', (b) => b.dryRun === true)
   @ApiOkResponse({ standardSchema: scheduleRulesResultSchema })
   @ApiIdempotencyKey(false)
   @ApiErrors('VALIDATION_FAILED', 'NOT_FOUND', 'CONFLICT_STALE')
@@ -121,6 +124,7 @@ export class ScheduleController {
       'Ghi `schedule_changed` vào outbox, phụ huynh của lớp nhận thông báo (loại `schedule_changed`, `change = rescheduled`) trong ≤ 1 phút. Buổi của tenant khác → 404.',
   })
   @ApiOkResponse({ standardSchema: sessionSchema })
+  @RequiresWritableClass('session')
   @ApiIdempotencyKey()
   @ApiErrors(
     'VALIDATION_FAILED',
@@ -152,6 +156,7 @@ export class ScheduleController {
       'Hủy buổi đã hủy → 200 với buổi hiện tại (idempotent, không gửi thông báo lần hai). Ghi `schedule_changed` (`change = cancelled`) vào outbox, phụ huynh của lớp nhận thông báo ≤ 1 phút. Buổi của tenant khác → 404.',
   })
   @ApiOkResponse({ standardSchema: sessionSchema })
+  @RequiresWritableClass('session')
   @ApiIdempotencyKey()
   @ApiErrors('VALIDATION_FAILED', 'NOT_FOUND', 'SESSION_HAS_ATTENDANCE')
   cancel(
@@ -175,6 +180,7 @@ export class ScheduleController {
       'Ghi `schedule_changed` (`change = makeup`) vào outbox. AC3 (không tính thêm tiền) kiểm ở `billing`, Sprint 5.',
   })
   @ApiCreatedResponse({ standardSchema: sessionSchema })
+  @RequiresWritableClass('session')
   @ApiIdempotencyKey()
   @ApiErrors('VALIDATION_FAILED', 'NOT_FOUND', 'CONFLICT_STALE')
   makeup(

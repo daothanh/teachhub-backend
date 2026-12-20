@@ -147,7 +147,8 @@ const feeUpdateFields = {
 };
 
 /**
- * Chỉ gửi trường đổi. Quy tắc "tại chỗ phải có địa điểm" server kiểm trên bản đã gộp.
+ * Chỉ gửi trường đổi; ràng buộc giữa các trường (ngày kết thúc ≥ ngày bắt đầu) server kiểm trên bản đã gộp. Địa điểm không
+ * bắt buộc, kể cả lớp tại chỗ.
  * Học phí: đổi cấu hình chỉ áp dụng từ kỳ chưa chốt tiếp theo, hóa đơn đã phát hành không đổi (US-1.2 AC4).
  */
 export const updateClassRequestSchema = classFields

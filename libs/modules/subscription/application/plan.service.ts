@@ -1,10 +1,11 @@
 import { Injectable } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { and, asc, count, eq, sql } from 'drizzle-orm';
+import { and, asc, count, eq, isNull, sql } from 'drizzle-orm';
 import { AppException, type Env } from '@teachhub/core';
 import {
   bankTransferOrders,
   classes,
+  enrollments,
   planFeatures,
   plans,
   students,
@@ -134,6 +135,62 @@ export class PlanService {
       .orderBy(asc(classes.createdAt), asc(classes.id))
       .offset(limit);
     return new Set(rows.map((r) => r.id));
+  }
+
+  /** Lớp chỉ đọc (`readOnlyClassIds`) → 402 `READONLY_PLAN_LIMIT`; lớp không tồn tại cho qua để caller trả 404. */
+  async assertClassWritable(
+    tx: Tx,
+    tenantId: string,
+    classId: string,
+  ): Promise<void> {
+    if ((await this.readOnlyClassIds(tx, tenantId)).has(classId))
+      throw new AppException('READONLY_PLAN_LIMIT');
+  }
+
+  /**
+   * Điểm danh buổi bắt đầu lúc `startsAt` có ghi được không theo gói: lớp không chỉ đọc, hoặc chỉ đọc nhưng buổi bắt đầu
+   * TRƯỚC lúc lớp thành chỉ đọc (giáo viên điểm danh offline khi còn Pro). Lúc thành chỉ đọc = `current_period_end` của kỳ
+   * Pro/dùng thử cuối đã hết (giờ server, không tin giờ thiết bị). Tenant chưa từng có kỳ (`free`) → không ân hạn.
+   * shortcut: lớp thành chỉ đọc muộn hơn hạn kỳ (vd. lớp cũ hơn được khôi phục sau khi hết hạn) vẫn lấy hạn kỳ làm mốc.
+   */
+  async classWritableAt(
+    tx: Tx,
+    tenantId: string,
+    classId: string,
+    startsAt: Date,
+  ): Promise<boolean> {
+    if (!(await this.readOnlyClassIds(tx, tenantId)).has(classId)) return true;
+    const { sub, status } = await this.load(tx, tenantId, new Date());
+    return (
+      status === 'expired' &&
+      sub.currentPeriodEnd !== null &&
+      startsAt.getTime() < sub.currentPeriodEnd.getTime()
+    );
+  }
+
+  /**
+   * Lời mời phụ huynh: học viên còn ghi danh mở mà MỌI lớp đều chỉ đọc → 402 `READONLY_PLAN_LIMIT`. Học viên chưa/không còn
+   * học lớp nào vẫn mời được (không gắn với lớp chỉ đọc nào).
+   */
+  async assertStudentWritable(
+    tx: Tx,
+    tenantId: string,
+    studentId: string,
+  ): Promise<void> {
+    const readOnly = await this.readOnlyClassIds(tx, tenantId);
+    if (!readOnly.size) return;
+    const open = await tx
+      .select({ classId: enrollments.classId })
+      .from(enrollments)
+      .where(
+        and(
+          eq(enrollments.tenantId, tenantId),
+          eq(enrollments.studentId, studentId),
+          isNull(enrollments.leftOn),
+        ),
+      );
+    if (open.length && open.every((e) => readOnly.has(e.classId)))
+      throw new AppException('READONLY_PLAN_LIMIT');
   }
 
   /** Feature flag hiệu lực: cờ theo gói, tenant ghi đè (US-0.7 AC4). Khóa không có dòng nào coi là tắt. */

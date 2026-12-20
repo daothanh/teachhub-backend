@@ -18,12 +18,17 @@ import {
 import { AppException, uuidv7 } from '@teachhub/core';
 import {
   classes,
+  recordOutboxEvent,
   scheduleRules,
   sessions,
   tenants,
   type Tx,
 } from '@teachhub/db';
-import { diffSessions } from '../domain/schedule-impact.js';
+import { diffSessions, type SessionSnap } from '../domain/schedule-impact.js';
+import {
+  SCHEDULE_RULES_CHANGED,
+  type ScheduleRulesChangedPayload,
+} from '../domain/schedule-events.js';
 import { generateSessions } from '../domain/session-generator.js';
 import { formatInZone, localDate } from '../domain/zoned-time.js';
 import type {
@@ -33,9 +38,12 @@ import type {
   SessionsQuery,
   SessionsResponse,
 } from '../http/schedule.schemas.js';
+import { scheduleRecipients } from './schedule-recipients.js';
 import { toRule } from './schedule-rules.reader.js';
 
 const DEFAULT_TZ = 'Asia/Ho_Chi_Minh';
+
+type FutureSession = SessionSnap & { startsAt: Date };
 const ruleKey = (r: {
   weekday: number;
   startTime: string;
@@ -71,18 +79,7 @@ export class ScheduleService {
       });
     }
     const tz = await this.timezone(tx, tenantId);
-    const futureSnap = () =>
-      tx
-        .select({ id: sessions.id, sessionDate: sessions.sessionDate })
-        .from(sessions)
-        .where(
-          and(
-            eq(sessions.tenantId, tenantId),
-            eq(sessions.classId, classId),
-            gt(sessions.startsAt, now),
-          ),
-        );
-    const before = await futureSnap();
+    const before = await this.futureSnap(tx, tenantId, classId, now);
 
     // 1. Quy tắc: giữ nguyên cái trùng hoàn toàn, xóa cái bị thay, thêm cái mới.
     const existing = await tx
@@ -147,13 +144,14 @@ export class ScheduleService {
       tz,
     );
     removed += gone;
-    const impact = await this.impact(
+    const diff = await this.recordRulesChanged(
       tx,
       tenantId,
-      cls,
-      now,
-      diffSessions(before, await futureSnap()),
+      classId,
+      before,
+      await this.futureSnap(tx, tenantId, classId, now),
     );
+    const impact = await this.impact(tx, tenantId, cls, now, diff);
 
     const final = await tx
       .select()
@@ -201,20 +199,14 @@ export class ScheduleService {
       diff.firstAffectedOn !== null &&
       (cls.notificationSettings as Record<string, boolean> | null)?.schedule !==
         false;
-    // Như người nhận dự kiến của `schedule_changed` (events.processor): phụ huynh có tài khoản của học viên đang học lớp.
+    // Cùng truy vấn người nhận với consumer `schedule_changed` / `schedule_rules_changed`.
     const parents = notify
-      ? await tx.execute<{ n: number }>(sql`
-          select count(distinct g.user_id)::int as n
-          from enrollments e
-          join students st on st.tenant_id = e.tenant_id and st.id = e.student_id and st.status <> 'left'
-          join guardians g on g.tenant_id = e.tenant_id and g.student_id = e.student_id
-            and g.deleted_at is null and g.user_id is not null
-          where e.tenant_id = ${tenantId} and e.class_id = ${cls.id} and e.left_on is null`)
-      : null;
+      ? (await scheduleRecipients(tx, tenantId, cls.id)).length
+      : 0;
     return {
       ...diff,
       sessionsKept: kept?.n ?? 0,
-      parentsToNotify: parents?.rows[0]?.n ?? 0,
+      parentsToNotify: parents,
     };
   }
 
@@ -286,6 +278,89 @@ export class ScheduleService {
    * Gọi trong giao dịch đã khóa dòng lớp. Idempotent: chạy lại không sinh trùng. Buổi đã có (mọi trạng thái, kể cả
    * `cancelled` hoặc mồ côi `rule_id`) tính theo (lớp, ngày, giờ bắt đầu) nên không bị sinh lại thành buổi dự kiến.
    */
+  /** Buổi tương lai của lớp, để so trước/sau khi đổi lịch. */
+  private futureSnap(
+    tx: Tx,
+    tenantId: string,
+    classId: string,
+    now: Date,
+  ): Promise<FutureSession[]> {
+    return tx
+      .select({
+        id: sessions.id,
+        sessionDate: sessions.sessionDate,
+        startsAt: sessions.startsAt,
+      })
+      .from(sessions)
+      .where(
+        and(
+          eq(sessions.tenantId, tenantId),
+          eq(sessions.classId, classId),
+          gt(sessions.startsAt, now),
+        ),
+      );
+  }
+
+  /**
+   * Buổi tương lai thật sự đổi → ghi outbox `schedule_rules_changed` (cùng giao dịch; dryRun hủy giao dịch nên outbox cũng
+   * mất). Phụ huynh nhận MỘT thông báo gộp. Trả diff để tính `impact`.
+   */
+  private async recordRulesChanged(
+    tx: Tx,
+    tenantId: string,
+    classId: string,
+    before: FutureSession[],
+    after: FutureSession[],
+  ) {
+    const diff = diffSessions(before, after);
+    if (diff.firstAffectedOn === null) return diff;
+    // Buổi sớm nhất bị đổi/bỏ/thêm: quyết định gửi ngay hay chờ hết giờ yên lặng.
+    const beforeIds = new Set(before.map((s) => s.id));
+    const afterIds = new Set(after.map((s) => s.id));
+    const first = [
+      ...before.filter((s) => !afterIds.has(s.id)),
+      ...after.filter((s) => !beforeIds.has(s.id)),
+    ].reduce((m, s) => (s.startsAt < m ? s.startsAt : m), new Date(8.64e15));
+    const payload: ScheduleRulesChangedPayload = {
+      classId,
+      firstAffectedOn: diff.firstAffectedOn,
+      firstAffectedAt: first.toISOString(),
+      sessionsChanged: diff.sessionsChanged,
+      sessionsRemoved: diff.sessionsRemoved,
+      sessionsAdded: diff.sessionsAdded,
+    };
+    await recordOutboxEvent(tx, {
+      tenantId,
+      type: SCHEDULE_RULES_CHANGED,
+      payload: { ...payload },
+    });
+    return diff;
+  }
+
+  /** `PATCH /classes/{id}` đổi kỳ hạn: khớp lại buổi tương lai và báo phụ huynh như `PUT schedule-rules`. */
+  async reconcileAndNotify(
+    tx: Tx,
+    tenantId: string,
+    cls: { id: string; startDate: string; endDate: string | null },
+    now = new Date(),
+  ): Promise<void> {
+    const before = await this.futureSnap(tx, tenantId, cls.id, now);
+    await this.reconcile(
+      tx,
+      tenantId,
+      cls,
+      now,
+      await this.timezone(tx, tenantId),
+    );
+    await this.recordRulesChanged(
+      tx,
+      tenantId,
+      cls.id,
+      before,
+      await this.futureSnap(tx, tenantId, cls.id, now),
+    );
+  }
+
   async reconcile(
     tx: Tx,
     tenantId: string,

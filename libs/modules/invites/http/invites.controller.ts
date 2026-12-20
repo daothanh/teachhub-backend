@@ -59,11 +59,17 @@ export class InvitesController {
     description:
       'Sinh `token` (lưu băm SHA-256) và `shortCode` 8 ký tự (duy nhất khi còn hiệu lực), hết hạn sau 7 ngày. ' +
       'Phụ huynh đã có lời mời còn hiệu lực → lời mời cũ bị vô hiệu (`revoked`), link cũ chết ngay. Phụ huynh đã kích hoạt → 409 `CONFLICT_STALE`. ' +
-      '`token` và `shortCode` chỉ có trong phản hồi này; các endpoint đọc không bao giờ trả chúng. Phát lại cùng `Idempotency-Key` trả lại phản hồi đã lưu, nên với route này phản hồi lưu phải mã hóa khi nghỉ và TTL ngắn (≤ 10 phút), hết TTL thì tạo lại bằng khóa mới. Học viên/phụ huynh của tenant khác → 404.',
+      '`token` và `shortCode` chỉ có trong phản hồi này; các endpoint đọc không bao giờ trả chúng. Phát lại cùng `Idempotency-Key` trả lại phản hồi đã lưu, nên với route này phản hồi lưu phải mã hóa khi nghỉ và TTL ngắn (≤ 10 phút), hết TTL thì tạo lại bằng khóa mới. Học viên/phụ huynh của tenant khác → 404.' +
+      'Học viên còn ghi danh mở mà mọi lớp đều chỉ đọc vì vượt gói (`Class.readOnly`) → 402 `READONLY_PLAN_LIMIT` (học viên chưa học lớp nào vẫn mời được).',
   })
   @ApiCreatedResponse({ standardSchema: inviteCreatedSchema })
   @ApiIdempotencyKey()
-  @ApiErrors('VALIDATION_FAILED', 'NOT_FOUND', 'CONFLICT_STALE')
+  @ApiErrors(
+    'VALIDATION_FAILED',
+    'NOT_FOUND',
+    'CONFLICT_STALE',
+    'READONLY_PLAN_LIMIT',
+  )
   create(
     @Ctx() ctx: RequestContext,
     @Req() req: FastifyRequest,
@@ -135,11 +141,11 @@ export class InvitesController {
       'Gửi lại: cấp link và mã mới cho lời mời hết hạn hoặc bị thu hồi (US-1.6 AC4)',
     description:
       'Tạo lời mời mới cho cùng học viên và phụ huynh (7 ngày), vô hiệu lời mời `pending` cũ nếu còn. Phản hồi như `POST /students/{id}/invites`, `token` và `shortCode` chỉ xuất hiện ở đây; phản hồi lưu cho `Idempotency-Key` phải mã hóa, TTL ≤ 10 phút. ' +
-      'Phụ huynh đã kích hoạt (`used`) → 409 `CONFLICT_STALE`.',
+      'Phụ huynh đã kích hoạt (`used`) → 409 `CONFLICT_STALE`. Lớp chỉ đọc: như `POST /students/{id}/invites` (402 `READONLY_PLAN_LIMIT`).',
   })
   @ApiCreatedResponse({ standardSchema: inviteCreatedSchema })
   @ApiIdempotencyKey()
-  @ApiErrors('NOT_FOUND', 'CONFLICT_STALE')
+  @ApiErrors('NOT_FOUND', 'CONFLICT_STALE', 'READONLY_PLAN_LIMIT')
   resend(
     @Ctx() ctx: RequestContext,
     @Req() req: FastifyRequest,
