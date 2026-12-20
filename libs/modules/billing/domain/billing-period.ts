@@ -446,3 +446,21 @@ export function computeEnrollmentInvoice(
     },
   };
 }
+
+/**
+ * Kỳ (YYYY-MM) đầu tiên chưa tạo bản nháp: đổi học phí lớp bây giờ áp từ kỳ này (US-1.2 AC4, "kỳ chưa chốt tiếp theo").
+ * Theo đúng `closablePeriods` mà job chốt sẽ chạy; kỳ đã có thì bản nháp đã tạo không tính lại.
+ */
+export function firstUnbilledPeriod(
+  today: string,
+  settings: BillingSettings,
+  lastKnownMonth: string | null,
+): string {
+  const next = closablePeriods(today, settings, lastKnownMonth).find(
+    (p) => lastKnownMonth === null || p.periodMonth > lastKnownMonth,
+  );
+  return (next?.periodMonth ?? addDays(monthEnd(lastKnownMonth!), 1)).slice(
+    0,
+    7,
+  );
+}

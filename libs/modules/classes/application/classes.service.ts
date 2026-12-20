@@ -8,6 +8,7 @@ import {
   inArray,
   isNotNull,
   isNull,
+  min,
   ne,
   sql,
 } from 'drizzle-orm';
@@ -24,6 +25,7 @@ import {
   branches,
   classes,
   enrollments,
+  sessions,
   students,
   type Tx,
   writeAudit,
@@ -32,7 +34,11 @@ import {
   ScheduleRulesReader,
   ScheduleService,
 } from '@teachhub/modules/schedule';
-import type { FeeRules, FeeType } from '@teachhub/modules/billing';
+import {
+  BillingPeriodsReader,
+  type FeeRules,
+  type FeeType,
+} from '@teachhub/modules/billing';
 import {
   classFeeErrors,
   dropTypeBoundFields,
@@ -45,6 +51,7 @@ import { classWarnings } from '../domain/class-warnings.js';
 import type {
   Class,
   ClassCreated,
+  ClassUpdated,
   CreateClassRequest,
   UpdateClassRequest,
 } from '../http/classes.schemas.js';
@@ -68,6 +75,7 @@ export class ClassesService {
     private readonly rules: ScheduleRulesReader,
     private readonly schedule: ScheduleService,
     private readonly planService: PlanService,
+    private readonly periods: BillingPeriodsReader,
   ) {}
 
   async list(
@@ -181,7 +189,7 @@ export class ClassesService {
     tenantId: string,
     id: string,
     body: UpdateClassRequest,
-  ): Promise<Class> {
+  ): Promise<ClassUpdated> {
     const [cur] = await tx
       .select()
       .from(classes)
@@ -189,11 +197,26 @@ export class ClassesService {
       .for('update');
     if (!cur) throw new AppException('NOT_FOUND');
     if (cur.status === 'archived') throw new AppException('CONFLICT_STALE');
-    const { feeType, feeAmount, feeRules, notificationSettings, ...rest } =
-      body;
+    const {
+      feeType,
+      feeAmount,
+      feeRules,
+      notificationSettings,
+      feeOverrides,
+      dryRun: _dryRun,
+      ...rest
+    } = body;
+    // Buổi đã điểm danh gắn với kỳ hạn cũ: khóa ngày bắt đầu (Figma J02).
+    if (
+      rest.startDate !== undefined &&
+      rest.startDate !== cur.startDate &&
+      (await this.firstAttended(tx, tenantId, [id])).has(id)
+    ) {
+      throw new AppException('CLASS_HAS_ATTENDANCE');
+    }
     const patch = Object.fromEntries(
       Object.entries(rest).filter(([, v]) => v !== undefined),
-    ) as UpdateClassRequest;
+    ) as typeof rest;
     const merged = { ...cur, ...patch };
     const errors = classDraftErrors({
       mode: merged.mode as 'offline' | 'online',
@@ -252,6 +275,9 @@ export class ClassesService {
       : {};
     const set = { ...patch, ...feePatch, ...settingsPatch };
     // Patch rỗng: Drizzle không nhận `set({})`, không có gì để ghi thì giữ nguyên dòng.
+    const overrideCount = feeTouched
+      ? await this.countOverrides(tx, tenantId, id)
+      : 0;
     const [row] = Object.keys(set).length
       ? await tx
           .update(classes)
@@ -260,8 +286,10 @@ export class ClassesService {
           .returning()
       : [cur];
     // Đổi hoặc bỏ kiểu học phí: số tiền / số đợt riêng của học viên mang nghĩa theo kiểu cũ, bỏ để không tính sai im lặng.
-    if (cur.feeType !== null && nextType !== cur.feeType) {
-      await this.dropOverrideFee(tx, tenantId, id);
+    if (feeOverrides === 'clear') {
+      await this.dropOverrideFee(tx, tenantId, id, true);
+    } else if (cur.feeType !== null && nextType !== cur.feeType) {
+      await this.dropOverrideFee(tx, tenantId, id, false);
     }
     // Đổi kỳ hạn lớp → buổi dự kiến tương lai phải khớp lại (cắt phần quá hạn, sinh phần mở rộng).
     if (row!.startDate !== cur.startDate || row!.endDate !== cur.endDate) {
@@ -273,14 +301,77 @@ export class ClassesService {
         await this.schedule.timezone(tx, tenantId),
       );
     }
-    return (await this.hydrate(tx, tenantId, [row!]))[0]!;
+    const feeOf = (r: ClassRow) => ({
+      feeType: r.feeType as FeeType | null,
+      feeAmount: r.feeAmount,
+      feeRules: resolveFeeRules(
+        r.feeType as FeeType | null,
+        r.feeRules as Partial<FeeRules> | null,
+      ),
+    });
+    return {
+      ...(await this.hydrate(tx, tenantId, [row!]))[0]!,
+      feeChange: feeTouched
+        ? {
+            before: feeOf(cur),
+            after: feeOf(row!),
+            appliesFromPeriod: await this.periods.firstUnbilled(tx, tenantId),
+            overrideCount,
+          }
+        : null,
+    };
   }
 
-  /** Xóa `feeAmount`, `installments` khỏi mức riêng của ghi danh mở; mức riêng thành rỗng thì về null. */
+  /** Ghi danh chưa rời lớp đang có mức học phí riêng. */
+  private async countOverrides(
+    tx: Tx,
+    tenantId: string,
+    classId: string,
+  ): Promise<number> {
+    const [r] = await tx
+      .select({ n: count() })
+      .from(enrollments)
+      .where(
+        and(
+          eq(enrollments.tenantId, tenantId),
+          eq(enrollments.classId, classId),
+          isNull(enrollments.leftOn),
+          isNotNull(enrollments.feeOverride),
+        ),
+      );
+    return r?.n ?? 0;
+  }
+
+  /** Ngày buổi sớm nhất đã có điểm danh, theo lớp (lớp chưa có điểm danh không có trong Map). */
+  private async firstAttended(
+    tx: Tx,
+    tenantId: string,
+    classIds: string[],
+  ): Promise<Map<string, string>> {
+    if (!classIds.length) return new Map();
+    const rows = await tx
+      .select({ classId: sessions.classId, on: min(sessions.sessionDate) })
+      .from(sessions)
+      .where(
+        and(
+          eq(sessions.tenantId, tenantId),
+          inArray(sessions.classId, classIds),
+          sql`exists (select 1 from attendance a where a.session_id = ${sessions.id})`,
+        ),
+      )
+      .groupBy(sessions.classId);
+    return new Map(rows.map((r) => [r.classId, r.on!]));
+  }
+
+  /**
+   * Mức riêng của ghi danh mở: `all` = xóa hẳn (`feeOverrides = clear`); không thì chỉ bỏ `feeAmount`, `installments`
+   * (đổi kiểu học phí), mức riêng thành rỗng thì về null.
+   */
   private async dropOverrideFee(
     tx: Tx,
     tenantId: string,
     classId: string,
+    all: boolean,
   ): Promise<void> {
     const rows = await tx
       .select({ id: enrollments.id, feeOverride: enrollments.feeOverride })
@@ -295,8 +386,9 @@ export class ClassesService {
       );
     for (const r of rows) {
       const before = r.feeOverride as OverrideShape;
-      const after = dropTypeBoundFields(before);
-      if (before.feeAmount === null && before.installments === null) continue;
+      const after = all ? null : dropTypeBoundFields(before);
+      if (!all && before.feeAmount === null && before.installments === null)
+        continue;
       await tx
         .update(enrollments)
         .set({ feeOverride: after })
@@ -357,11 +449,12 @@ export class ClassesService {
           .groupBy(enrollments.classId)
       : [];
     const enrolled = new Map(counts.map((c) => [c.classId, c.n]));
-    const rules = await this.rules.byClass(
-      tx,
-      tenantId,
-      rows.map((r) => r.id),
-    );
+    const ids = rows.map((r) => r.id);
+    const rules = await this.rules.byClass(tx, tenantId, ids);
+    const attended = await this.firstAttended(tx, tenantId, ids);
+    const readOnly = rows.length
+      ? await this.planService.readOnlyClassIds(tx, tenantId)
+      : new Set<string>();
     return rows.map((r) => ({
       id: r.id,
       name: r.name,
@@ -384,6 +477,9 @@ export class ClassesService {
       notificationSettings: mergeNotificationSettings(r.notificationSettings),
       reminderMinutes: r.reminderMinutes as Class['reminderMinutes'],
       weeklyDigest: r.weeklyDigest,
+      firstAttendedOn: attended.get(r.id) ?? null,
+      readOnly: readOnly.has(r.id),
+      readOnlyReason: readOnly.has(r.id) ? ('plan_limit' as const) : null,
       createdAt: r.createdAt.toISOString(),
     }));
   }

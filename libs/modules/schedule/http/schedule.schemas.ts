@@ -36,6 +36,10 @@ export const putScheduleRulesRequestSchema = z
       .array(scheduleRuleInputSchema)
       .max(14)
       .meta({ description: 'Toàn bộ bộ quy tắc mới; mảng rỗng = bỏ lịch lặp' }),
+    dryRun: z.boolean().default(false).meta({
+      description:
+        '`true` = xem trước (J04): chạy đúng logic đối chiếu rồi hủy, không ghi gì, không cần `Idempotency-Key`; phản hồi như lần gọi thật (xem `impact`)',
+    }),
   })
   .superRefine((v, ctx) => {
     const seen = new Set<string>();
@@ -71,11 +75,41 @@ export type PutScheduleRulesRequest = z.infer<
   typeof putScheduleRulesRequestSchema
 >;
 
+/** Tác động của lần thay lịch lên buổi tương lai (Figma J04); tính cùng logic đối chiếu thật. */
+export const scheduleImpactSchema = z
+  .object({
+    sessionsChanged: z.int().min(0).meta({
+      description:
+        'Buổi tương lai đổi giờ/thời lượng trong cùng ngày (một buổi cũ bị thay bằng một buổi mới cùng ngày)',
+    }),
+    sessionsRemoved: z.int().min(0).meta({
+      description: 'Buổi tương lai bị bỏ hẳn (ngày đó không còn buổi thay)',
+    }),
+    sessionsAdded: z.int().min(0).meta({
+      description: 'Buổi tương lai mới ở ngày trước đó không có buổi bị thay',
+    }),
+    sessionsKept: z.int().min(0).meta({
+      description:
+        'Buổi được giữ nguyên dù lịch đổi: đã qua, đã có điểm danh, đã dời riêng hoặc buổi bù (không tính buổi đã hủy)',
+    }),
+    firstAffectedOn: z.iso.date().nullable().meta({
+      description:
+        'Ngày (giờ tenant) của buổi sớm nhất bị đổi/bỏ/thêm — "Áp dụng từ buổi kế tiếp · T4 16/12"; null = không buổi nào đổi',
+    }),
+    parentsToNotify: z.int().min(0).meta({
+      description:
+        'Số phụ huynh đã kích hoạt tài khoản của học viên đang học lớp sẽ nhận thông báo đổi lịch; 0 khi không buổi nào đổi hoặc lớp tắt `notificationSettings.schedule`',
+    }),
+  })
+  .meta({ id: 'ScheduleImpact' });
+export type ScheduleImpact = z.infer<typeof scheduleImpactSchema>;
+
 export const scheduleRulesResultSchema = z
   .object({
     rules: z.array(scheduleRuleSchema),
     sessionsGenerated: z.int().min(0),
     sessionsRemoved: z.int().min(0),
+    impact: scheduleImpactSchema,
   })
   .meta({
     id: 'ScheduleRulesResult',
@@ -96,6 +130,14 @@ export const scheduleRulesResultSchema = z
       ],
       sessionsGenerated: 16,
       sessionsRemoved: 0,
+      impact: {
+        sessionsChanged: 0,
+        sessionsRemoved: 0,
+        sessionsAdded: 16,
+        sessionsKept: 0,
+        firstAffectedOn: '2026-12-16',
+        parentsToNotify: 0,
+      },
     },
   });
 export type ScheduleRulesResult = z.infer<typeof scheduleRulesResultSchema>;

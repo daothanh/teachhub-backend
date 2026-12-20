@@ -2,6 +2,14 @@
 
 `contracts/openapi.json` sinh từ schema zod bằng `pnpm openapi:gen`; file này ghi endpoint thêm mới theo sprint. Chỉ thêm, không đổi endpoint cũ (CI chặn bằng `oasdiff`).
 
+## Xem trước tác động khi sửa lớp (Figma J02, J04, J06; chỉ thêm, `oasdiff breaking` v1.38.0 sạch)
+
+- `PUT /classes/{id}/schedule-rules`: body thêm `dryRun` (mặc định `false`). `true` = chạy đúng logic thay quy tắc + đối chiếu buổi trong giao dịch rồi ROLLBACK: không ghi gì, không lưu `Idempotency-Key` (không cần gửi; lần gọi thật dùng lại khóa đó vẫn được). Mã lỗi như lần gọi thật. Phản hồi (`ScheduleRulesResult`) thêm `impact` (`ScheduleImpact`, cả lần thật): `sessionsChanged` (buổi tương lai bị thay bằng buổi mới CÙNG NGÀY), `sessionsRemoved`, `sessionsAdded` (phần còn lại), `sessionsKept` (buổi không bị hủy mà được giữ: đã qua, đã có điểm danh, đã dời riêng, buổi bù), `firstAffectedOn` (ngày buổi sớm nhất bị đổi/bỏ/thêm, null = không đổi gì), `parentsToNotify` (phụ huynh có tài khoản của học viên đang học lớp; 0 khi không đổi gì hoặc lớp tắt `notificationSettings.schedule`).
+- `PATCH /classes/{id}`: body thêm `dryRun` (như trên) và `feeOverrides` `keep` (mặc định, như cũ) | `clear` (xóa mức học phí riêng của mọi ghi danh chưa rời lớp, ghi `audit_logs`, cùng giao dịch). Phản hồi đổi từ `Class` sang `ClassUpdated` = `Class` + `feeChange` (`null` khi không gửi trường học phí): `before`/`after` `{ feeType, feeAmount, feeRules }`, `appliesFromPeriod` (`YYYY-MM`, kỳ đầu tiên chưa tạo bản nháp theo đúng lịch của job `billing.close`), `overrideCount` (ghi danh mở có mức riêng, đếm trước lần sửa).
+- `Class` (mọi endpoint trả `Class`) thêm `firstAttendedOn` (ngày buổi sớm nhất có điểm danh, null nếu chưa), `readOnly` + `readOnlyReason` (`plan_limit` | null): lớp đang hoạt động nằm ngoài `max_active_classes` lớp tạo sớm nhất của gói hiệu lực (Pro hết hạn/hết dùng thử), cùng cách đếm `plan-usage.readOnly.classCount`. Server CHƯA chặn ghi vào lớp chỉ đọc.
+- Mã lỗi mới `CLASS_HAS_ATTENDANCE` (409): `PATCH /classes/{id}` đổi `startDate` khi lớp đã có buổi điểm danh (kể cả `dryRun`). Gửi lại đúng `startDate` cũ không lỗi.
+- `Idempotency-Key` của hai route trên khai `required: false` trong OpenAPI (vì `dryRun`); lần gọi thật thiếu khóa vẫn 422 `VALIDATION_FAILED`.
+
 ## Nhắc lịch trước buổi + bản tin tuần (US-2.5, US-6.4; chỉ thêm, không có thay đổi phá vỡ)
 
 - `Class` (mọi endpoint trả `Class`): thêm `reminderMinutes: 15|30|60|120|null` (null = tắt; lớp cũ và lớp mới mặc định `60`) và `weeklyDigest: boolean` (mặc định `true`), luôn có mặt. `PATCH /classes/{id}` nhận cả hai; giá trị khác 15/30/60/120 → 422 `VALIDATION_FAILED`. Migration `0043_classes_reminder_digest` (thêm index một phần `sessions_planned_starts_idx` cho job nhắc).
