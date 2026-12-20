@@ -2,12 +2,16 @@ import { Injectable } from '@nestjs/common';
 import {
   and,
   asc,
+  count,
   between,
   eq,
   gt,
   inArray,
   isNotNull,
   isNull,
+  lte,
+  ne,
+  or,
   type SQL,
   sql,
 } from 'drizzle-orm';
@@ -19,10 +23,12 @@ import {
   tenants,
   type Tx,
 } from '@teachhub/db';
+import { diffSessions } from '../domain/schedule-impact.js';
 import { generateSessions } from '../domain/session-generator.js';
 import { formatInZone, localDate } from '../domain/zoned-time.js';
 import type {
   PutScheduleRulesRequest,
+  ScheduleImpact,
   ScheduleRulesResult,
   SessionsQuery,
   SessionsResponse,
@@ -65,6 +71,18 @@ export class ScheduleService {
       });
     }
     const tz = await this.timezone(tx, tenantId);
+    const futureSnap = () =>
+      tx
+        .select({ id: sessions.id, sessionDate: sessions.sessionDate })
+        .from(sessions)
+        .where(
+          and(
+            eq(sessions.tenantId, tenantId),
+            eq(sessions.classId, classId),
+            gt(sessions.startsAt, now),
+          ),
+        );
+    const before = await futureSnap();
 
     // 1. Quy tắc: giữ nguyên cái trùng hoàn toàn, xóa cái bị thay, thêm cái mới.
     const existing = await tx
@@ -129,6 +147,13 @@ export class ScheduleService {
       tz,
     );
     removed += gone;
+    const impact = await this.impact(
+      tx,
+      tenantId,
+      cls,
+      now,
+      diffSessions(before, await futureSnap()),
+    );
 
     const final = await tx
       .select()
@@ -144,6 +169,52 @@ export class ScheduleService {
       rules: final.map(toRule),
       sessionsGenerated: generated,
       sessionsRemoved: removed,
+      impact,
+    };
+  }
+
+  /** Phần đọc của `impact` (J04): buổi được giữ và số phụ huynh sẽ được báo. */
+  private async impact(
+    tx: Tx,
+    tenantId: string,
+    cls: { id: string; notificationSettings: unknown },
+    now: Date,
+    diff: ReturnType<typeof diffSessions>,
+  ): Promise<ScheduleImpact> {
+    const [kept] = await tx
+      .select({ n: count() })
+      .from(sessions)
+      .where(
+        and(
+          eq(sessions.tenantId, tenantId),
+          eq(sessions.classId, cls.id),
+          ne(sessions.status, 'cancelled'),
+          or(
+            lte(sessions.startsAt, now),
+            isNotNull(sessions.rescheduledFrom),
+            eq(sessions.isMakeup, true),
+            sql`exists (select 1 from attendance a where a.session_id = ${sessions.id})`,
+          ),
+        ),
+      );
+    const notify =
+      diff.firstAffectedOn !== null &&
+      (cls.notificationSettings as Record<string, boolean> | null)?.schedule !==
+        false;
+    // Như người nhận dự kiến của `schedule_changed` (events.processor): phụ huynh có tài khoản của học viên đang học lớp.
+    const parents = notify
+      ? await tx.execute<{ n: number }>(sql`
+          select count(distinct g.user_id)::int as n
+          from enrollments e
+          join students st on st.tenant_id = e.tenant_id and st.id = e.student_id and st.status <> 'left'
+          join guardians g on g.tenant_id = e.tenant_id and g.student_id = e.student_id
+            and g.deleted_at is null and g.user_id is not null
+          where e.tenant_id = ${tenantId} and e.class_id = ${cls.id} and e.left_on is null`)
+      : null;
+    return {
+      ...diff,
+      sessionsKept: kept?.n ?? 0,
+      parentsToNotify: parents?.rows[0]?.n ?? 0,
     };
   }
 

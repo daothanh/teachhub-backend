@@ -119,6 +119,23 @@ export class PlanService {
       });
   }
 
+  /**
+   * Lớp đang hoạt động ở chế độ chỉ đọc vì vượt giới hạn gói hiệu lực (Pro hết hạn/hết dùng thử, US-0.8 AC4): giữ
+   * `max_active_classes` lớp tạo sớm nhất, phần còn lại chỉ đọc — cùng cách đếm với `readOnly.classCount` của `plan-usage`.
+   */
+  async readOnlyClassIds(tx: Tx, tenantId: string): Promise<Set<string>> {
+    const { limits } = await this.load(tx, tenantId, new Date());
+    const limit = limits.max_active_classes;
+    if (limit === null) return new Set();
+    const rows = await tx
+      .select({ id: classes.id })
+      .from(classes)
+      .where(and(eq(classes.tenantId, tenantId), eq(classes.status, 'active')))
+      .orderBy(asc(classes.createdAt), asc(classes.id))
+      .offset(limit);
+    return new Set(rows.map((r) => r.id));
+  }
+
   /** Feature flag hiệu lực: cờ theo gói, tenant ghi đè (US-0.7 AC4). Khóa không có dòng nào coi là tắt. */
   private async featureMap(
     tx: Tx,

@@ -4,6 +4,7 @@ import {
   type ClassSession,
   closablePeriods,
   computeEnrollmentInvoice,
+  firstUnbilledPeriod,
   parseBillingSettings,
   parseFeeOverride,
   latestClosablePeriod,
@@ -598,5 +599,24 @@ describe('trọn khóa: tổng buổi theo cấu hình lớp (US-7.1 AC5, issue 
       new Map(),
     );
     expect(total(r)).toBe(1_800_000); // 3.600.000 × 4/8
+  });
+});
+
+describe('firstUnbilledPeriod: kỳ đầu tiên đổi học phí có hiệu lực (US-1.2 AC4)', () => {
+  const s = { closeDay: 1, dueDays: 10 };
+  it('chưa có kỳ nào → kỳ mới nhất job chốt sẽ tạo', () => {
+    expect(firstUnbilledPeriod('2026-12-20', s, null)).toBe('2026-11');
+  });
+  it('kỳ mới nhất đã có → tháng kế tiếp', () => {
+    expect(firstUnbilledPeriod('2026-12-20', s, '2026-11-01')).toBe('2026-12');
+  });
+  it('còn kỳ đã tới ngày chốt mà chưa tạo → kỳ đó', () => {
+    expect(firstUnbilledPeriod('2026-12-20', s, '2026-09-01')).toBe('2026-10');
+  });
+  it('ngày chốt cuối tháng sau: trước ngày chốt kỳ trước nữa vẫn là kỳ kế tiếp', () => {
+    const late = { closeDay: 25, dueDays: 10 };
+    expect(firstUnbilledPeriod('2026-12-20', late, '2026-10-01')).toBe(
+      '2026-11',
+    );
   });
 });

@@ -5,6 +5,7 @@ import { PaymentClaimsService } from './application/payment-claims.service.js';
 import { PaymentsService } from './application/payments.service.js';
 import { ReceivablesService } from './application/receivables.service.js';
 import { BillingService } from './application/billing.service.js';
+import { BillingPeriodsReader } from './application/billing-periods.reader.js';
 import { BillingController } from './http/billing.controller.js';
 import { DunningController } from './http/dunning.controller.js';
 import { FamilyInvoicesController } from './http/family-invoices.controller.js';
@@ -22,6 +23,7 @@ import { ReceivablesController } from './http/receivables.controller.js';
     PaymentClaimsController,
   ],
   providers: [
+    BillingPeriodsReader,
     BillingService,
     DunningService,
     FamilyInvoicesService,
@@ -29,6 +31,6 @@ import { ReceivablesController } from './http/receivables.controller.js';
     PaymentsService,
     ReceivablesService,
   ],
-  exports: [ReceivablesService],
+  exports: [BillingPeriodsReader, ReceivablesService],
 })
 export class BillingModule {}

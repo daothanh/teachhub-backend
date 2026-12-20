@@ -164,6 +164,14 @@ export const updateClassRequestSchema = classFields
       }),
     reminderMinutes: reminderMinutesSchema.optional(),
     weeklyDigest: weeklyDigestSchema.optional(),
+    feeOverrides: z.enum(['keep', 'clear']).default('keep').meta({
+      description:
+        'Mức học phí riêng của học viên đang học lớp: `keep` (mặc định) giữ nguyên (riêng đổi kiểu học phí thì vẫn bỏ số tiền/số đợt riêng như trước); `clear` xóa hẳn mức riêng của mọi ghi danh chưa rời lớp, ghi nhật ký, cùng giao dịch',
+    }),
+    dryRun: z.boolean().default(false).meta({
+      description:
+        '`true` = xem trước (J06): chạy đúng logic rồi hủy giao dịch, không ghi gì, không cần `Idempotency-Key`; phản hồi và mã lỗi như lần gọi thật (lớp trả về là trạng thái SẼ có)',
+    }),
   })
   .superRefine((v, ctx) => {
     endAfterStart(v, ctx);
@@ -247,6 +255,9 @@ const classExample = {
   },
   reminderMinutes: 60,
   weeklyDigest: true,
+  firstAttendedOn: null,
+  readOnly: false,
+  readOnlyReason: null,
   createdAt: '2026-12-14T09:30:00+07:00',
 };
 
@@ -275,10 +286,75 @@ export const classSchema = z
     notificationSettings: classNotificationSettingsSchema,
     reminderMinutes: reminderMinutesSchema,
     weeklyDigest: weeklyDigestSchema,
+    firstAttendedOn: z.iso.date().nullable().meta({
+      description:
+        'Ngày của buổi sớm nhất đã có điểm danh; khác null thì khóa ngày bắt đầu (PATCH đổi `startDate` → 409 `CLASS_HAS_ATTENDANCE`)',
+    }),
+    readOnly: z.boolean().meta({
+      description:
+        'Lớp ở chế độ chỉ đọc vì vượt giới hạn gói sau khi Pro hết hạn/hết dùng thử (US-0.8 AC4): giữ các lớp tạo sớm nhất trong giới hạn, phần còn lại chỉ đọc (cùng cách đếm `plan-usage.readOnly.classCount`)',
+    }),
+    readOnlyReason: z.enum(['plan_limit']).nullable().meta({
+      description: 'Lý do chỉ đọc; null khi `readOnly = false`',
+    }),
     createdAt: z.iso.datetime({ offset: true }),
   })
   .meta({ id: 'Class', example: classExample });
 export type Class = z.infer<typeof classSchema>;
+
+const feeConfigSchema = z.object({
+  feeType: feeTypeSchema.nullable(),
+  feeAmount: feeAmountSchema.nullable(),
+  feeRules: feeRulesSchema.nullable(),
+});
+
+/** Phản hồi PATCH /classes/{id}: lớp + tác động đổi học phí (Figma J06). */
+export const classUpdatedSchema = classSchema
+  .extend({
+    feeChange: z
+      .object({
+        before: feeConfigSchema,
+        after: feeConfigSchema,
+        appliesFromPeriod: z
+          .string()
+          .regex(/^\d{4}-\d{2}$/)
+          .meta({
+            description:
+              'Kỳ thu `YYYY-MM` đầu tiên áp học phí mới: kỳ đầu tiên chưa tạo bản nháp (US-1.2 AC4); bản nháp và hóa đơn đã có không tính lại',
+            example: '2027-01',
+          }),
+        overrideCount: z.int().min(0).meta({
+          description:
+            'Số ghi danh chưa rời lớp đang có mức học phí riêng (đếm TRƯỚC lần sửa này); `feeOverrides = clear` xóa đúng các mức này',
+        }),
+      })
+      .nullable()
+      .meta({
+        description:
+          'null khi request không gửi `feeType`/`feeAmount`/`feeRules`',
+      }),
+  })
+  .meta({
+    id: 'ClassUpdated',
+    example: {
+      ...classExample,
+      feeChange: {
+        before: {
+          feeType: 'per_session',
+          feeAmount: 150000,
+          feeRules: classExample.feeRules,
+        },
+        after: {
+          feeType: 'per_session',
+          feeAmount: 180000,
+          feeRules: classExample.feeRules,
+        },
+        appliesFromPeriod: '2027-01',
+        overrideCount: 2,
+      },
+    },
+  });
+export type ClassUpdated = z.infer<typeof classUpdatedSchema>;
 
 /** Phản hồi POST /classes: lớp trần + cảnh báo không chặn (mặc định rỗng; TT29, trùng giờ… thêm sau). */
 export const classCreatedSchema = classSchema

@@ -2570,7 +2570,7 @@
         ]
       },
       "patch": {
-        "description": "Đổi ngày bắt đầu hoặc kết thúc thì buổi dự kiến tương lai được đối chiếu lại trong cùng giao dịch. Lớp đã lưu trữ → 409 `CONFLICT_STALE`.",
+        "description": "Đổi ngày bắt đầu hoặc kết thúc thì buổi dự kiến tương lai được đối chiếu lại trong cùng giao dịch. Lớp đã lưu trữ → 409 `CONFLICT_STALE`. Lớp đã có buổi điểm danh (`firstAttendedOn` khác null) mà đổi `startDate` → 409 `CLASS_HAS_ATTENDANCE`. Gửi trường học phí thì phản hồi có `feeChange` (cũ → mới, kỳ áp dụng, số mức riêng; Figma J06); `feeOverrides: clear` xóa mức riêng của học viên. `dryRun: true` = xem trước: chạy đúng logic rồi hủy giao dịch, không ghi gì và không lưu `Idempotency-Key` (không cần gửi; lần gọi thật vẫn bắt buộc), cùng mã lỗi như lần gọi thật.",
         "operationId": "classes_update",
         "parameters": [
           {
@@ -2587,7 +2587,7 @@
             "name": "Idempotency-Key",
             "in": "header",
             "description": "UUID, giữ nguyên khi thử lại hoặc phát lại từ outbox",
-            "required": true,
+            "required": false,
             "schema": {
               "type": "string",
               "format": "uuid"
@@ -2740,6 +2740,20 @@
                   "weeklyDigest": {
                     "type": "boolean",
                     "description": "Gửi bản tin tuần cho phụ huynh lúc 19:00 Chủ nhật (US-6.4); học viên không có buổi nào trong tuần thì không gửi"
+                  },
+                  "feeOverrides": {
+                    "default": "keep",
+                    "description": "Mức học phí riêng của học viên đang học lớp: `keep` (mặc định) giữ nguyên (riêng đổi kiểu học phí thì vẫn bỏ số tiền/số đợt riêng như trước); `clear` xóa hẳn mức riêng của mọi ghi danh chưa rời lớp, ghi nhật ký, cùng giao dịch",
+                    "type": "string",
+                    "enum": [
+                      "keep",
+                      "clear"
+                    ]
+                  },
+                  "dryRun": {
+                    "default": false,
+                    "description": "`true` = xem trước (J06): chạy đúng logic rồi hủy giao dịch, không ghi gì, không cần `Idempotency-Key`; phản hồi và mã lỗi như lần gọi thật (lớp trả về là trạng thái SẼ có)",
+                    "type": "boolean"
                   }
                 },
                 "example": {
@@ -2759,7 +2773,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Class"
+                  "$ref": "#/components/schemas/ClassUpdated"
                 }
               }
             }
@@ -2795,7 +2809,7 @@
             }
           },
           "409": {
-            "description": "CONFLICT_STALE\n\nIDEMPOTENCY_IN_PROGRESS",
+            "description": "CONFLICT_STALE, CLASS_HAS_ATTENDANCE\n\nIDEMPOTENCY_IN_PROGRESS",
             "content": {
               "application/json": {
                 "schema": {
@@ -6231,7 +6245,7 @@
     },
     "/v1/classes/{id}/schedule-rules": {
       "put": {
-        "description": "Thay toàn bộ quy tắc, sinh buổi \"dự kiến\" trong cùng giao dịch: từ ngày bắt đầu tới ngày kết thúc của lớp, hoặc cuốn chiếu 8 tuần nếu lớp không có ngày kết thúc. Chỉ buổi tương lai chưa điểm danh bị thay; buổi đã dạy giữ nguyên. Gửi lại cùng `Idempotency-Key` không sinh buổi trùng. Trùng (thứ + giờ bắt đầu) hoặc giờ bắt đầu + thời lượng vượt 24:00 → 422 `VALIDATION_FAILED`; lớp đã lưu trữ → 409 `CONFLICT_STALE`.",
+        "description": "Thay toàn bộ quy tắc, sinh buổi \"dự kiến\" trong cùng giao dịch: từ ngày bắt đầu tới ngày kết thúc của lớp, hoặc cuốn chiếu 8 tuần nếu lớp không có ngày kết thúc. Chỉ buổi tương lai chưa điểm danh bị thay; buổi đã dạy giữ nguyên. Gửi lại cùng `Idempotency-Key` không sinh buổi trùng. Trùng (thứ + giờ bắt đầu) hoặc giờ bắt đầu + thời lượng vượt 24:00 → 422 `VALIDATION_FAILED`; lớp đã lưu trữ → 409 `CONFLICT_STALE`. `impact` mô tả tác động lên buổi tương lai (Figma J04). `dryRun: true` = xem trước: chạy đúng logic rồi hủy giao dịch, không ghi gì và không lưu `Idempotency-Key` (không cần gửi; lần gọi thật vẫn bắt buộc), cùng mã lỗi như lần gọi thật.",
         "operationId": "schedule_putRules",
         "parameters": [
           {
@@ -6248,7 +6262,7 @@
             "name": "Idempotency-Key",
             "in": "header",
             "description": "UUID, giữ nguyên khi thử lại hoặc phát lại từ outbox",
-            "required": true,
+            "required": false,
             "schema": {
               "type": "string",
               "format": "uuid"
@@ -6294,6 +6308,11 @@
                       ]
                     },
                     "description": "Toàn bộ bộ quy tắc mới; mảng rỗng = bỏ lịch lặp"
+                  },
+                  "dryRun": {
+                    "default": false,
+                    "description": "`true` = xem trước (J04): chạy đúng logic đối chiếu rồi hủy, không ghi gì, không cần `Idempotency-Key`; phản hồi như lần gọi thật (xem `impact`)",
+                    "type": "boolean"
                   }
                 },
                 "required": [
@@ -12342,6 +12361,9 @@
               },
               "reminderMinutes": 60,
               "weeklyDigest": true,
+              "firstAttendedOn": null,
+              "readOnly": false,
+              "readOnlyReason": null,
               "createdAt": "2026-12-14T09:30:00+07:00"
             }
           ],
@@ -12484,6 +12506,30 @@
             "type": "boolean",
             "description": "Gửi bản tin tuần cho phụ huynh lúc 19:00 Chủ nhật (US-6.4); học viên không có buổi nào trong tuần thì không gửi"
           },
+          "firstAttendedOn": {
+            "description": "Ngày của buổi sớm nhất đã có điểm danh; khác null thì khóa ngày bắt đầu (PATCH đổi `startDate` → 409 `CLASS_HAS_ATTENDANCE`)",
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date",
+            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))$"
+          },
+          "readOnly": {
+            "type": "boolean",
+            "description": "Lớp ở chế độ chỉ đọc vì vượt giới hạn gói sau khi Pro hết hạn/hết dùng thử (US-0.8 AC4): giữ các lớp tạo sớm nhất trong giới hạn, phần còn lại chỉ đọc (cùng cách đếm `plan-usage.readOnly.classCount`)"
+          },
+          "readOnlyReason": {
+            "description": "Lý do chỉ đọc; null khi `readOnly = false`",
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "plan_limit",
+              null
+            ]
+          },
           "createdAt": {
             "type": "string",
             "format": "date-time",
@@ -12509,6 +12555,9 @@
           "notificationSettings",
           "reminderMinutes",
           "weeklyDigest",
+          "firstAttendedOn",
+          "readOnly",
+          "readOnlyReason",
           "createdAt"
         ],
         "additionalProperties": false,
@@ -12556,6 +12605,9 @@
           },
           "reminderMinutes": 60,
           "weeklyDigest": true,
+          "firstAttendedOn": null,
+          "readOnly": false,
+          "readOnlyReason": null,
           "createdAt": "2026-12-14T09:30:00+07:00"
         }
       },
@@ -12826,6 +12878,30 @@
             "type": "boolean",
             "description": "Gửi bản tin tuần cho phụ huynh lúc 19:00 Chủ nhật (US-6.4); học viên không có buổi nào trong tuần thì không gửi"
           },
+          "firstAttendedOn": {
+            "description": "Ngày của buổi sớm nhất đã có điểm danh; khác null thì khóa ngày bắt đầu (PATCH đổi `startDate` → 409 `CLASS_HAS_ATTENDANCE`)",
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date",
+            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))$"
+          },
+          "readOnly": {
+            "type": "boolean",
+            "description": "Lớp ở chế độ chỉ đọc vì vượt giới hạn gói sau khi Pro hết hạn/hết dùng thử (US-0.8 AC4): giữ các lớp tạo sớm nhất trong giới hạn, phần còn lại chỉ đọc (cùng cách đếm `plan-usage.readOnly.classCount`)"
+          },
+          "readOnlyReason": {
+            "description": "Lý do chỉ đọc; null khi `readOnly = false`",
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "plan_limit",
+              null
+            ]
+          },
           "createdAt": {
             "type": "string",
             "format": "date-time",
@@ -12872,6 +12948,9 @@
           "notificationSettings",
           "reminderMinutes",
           "weeklyDigest",
+          "firstAttendedOn",
+          "readOnly",
+          "readOnlyReason",
           "createdAt",
           "warnings"
         ],
@@ -12920,6 +12999,9 @@
           },
           "reminderMinutes": 60,
           "weeklyDigest": true,
+          "firstAttendedOn": null,
+          "readOnly": false,
+          "readOnlyReason": null,
           "createdAt": "2026-12-14T09:30:00+07:00",
           "warnings": []
         }
@@ -13008,6 +13090,380 @@
         "description": "Thay toàn bộ quy tắc của lớp; trường thiếu lấy mặc định (`chargeExcused` và `chargeUnexcused` bật, `deductCancelled` tắt, `installments` 1). `installments` > 1 chỉ hợp lệ với `feeType = course`",
         "example": {
           "chargeExcused": false
+        }
+      },
+      "ClassUpdated": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 120,
+            "example": "Toán 9A"
+          },
+          "subject": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 80,
+            "example": "Toán"
+          },
+          "grade": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 12,
+            "example": 9
+          },
+          "mode": {
+            "type": "string",
+            "enum": [
+              "offline",
+              "online"
+            ]
+          },
+          "location": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "capacity": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
+          "startDate": {
+            "type": "string",
+            "format": "date",
+            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))$",
+            "example": "2026-12-14"
+          },
+          "endDate": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date",
+            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))$"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "active",
+              "archived"
+            ]
+          },
+          "enrolledCount": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991,
+            "description": "Số học viên đang ghi danh (chưa rời lớp)"
+          },
+          "feeType": {
+            "description": "Null = lớp chưa cấu hình học phí (lớp cũ trước Sprint 5): không sinh hóa đơn cho lớp này",
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FeeType"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "feeAmount": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 1,
+            "maximum": 1000000000,
+            "description": "VND, số nguyên > 0: đơn giá buổi (`per_session`), học phí tháng (`monthly`) hoặc tổng tiền khóa (`course`)",
+            "example": 150000
+          },
+          "feeRules": {
+            "description": "Quy tắc hiệu lực khi có học phí (đã điền mặc định), null khi không có học phí",
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FeeRules"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "scheduleRules": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ScheduleRule"
+            }
+          },
+          "notificationSettings": {
+            "$ref": "#/components/schemas/ClassNotificationSettings"
+          },
+          "reminderMinutes": {
+            "description": "Nhắc giáo viên và học sinh trước buổi học (phút); `null` = tắt. Đổi áp dụng từ lượt nhắc kế tiếp",
+            "example": 60,
+            "type": [
+              "number",
+              "null"
+            ],
+            "enum": [
+              15,
+              30,
+              60,
+              120,
+              null
+            ]
+          },
+          "weeklyDigest": {
+            "type": "boolean",
+            "description": "Gửi bản tin tuần cho phụ huynh lúc 19:00 Chủ nhật (US-6.4); học viên không có buổi nào trong tuần thì không gửi"
+          },
+          "firstAttendedOn": {
+            "description": "Ngày của buổi sớm nhất đã có điểm danh; khác null thì khóa ngày bắt đầu (PATCH đổi `startDate` → 409 `CLASS_HAS_ATTENDANCE`)",
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date",
+            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))$"
+          },
+          "readOnly": {
+            "type": "boolean",
+            "description": "Lớp ở chế độ chỉ đọc vì vượt giới hạn gói sau khi Pro hết hạn/hết dùng thử (US-0.8 AC4): giữ các lớp tạo sớm nhất trong giới hạn, phần còn lại chỉ đọc (cùng cách đếm `plan-usage.readOnly.classCount`)"
+          },
+          "readOnlyReason": {
+            "description": "Lý do chỉ đọc; null khi `readOnly = false`",
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "plan_limit",
+              null
+            ]
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time",
+            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+          },
+          "feeChange": {
+            "description": "null khi request không gửi `feeType`/`feeAmount`/`feeRules`",
+            "type": [
+              "object",
+              "null"
+            ],
+            "properties": {
+              "before": {
+                "type": "object",
+                "properties": {
+                  "feeType": {
+                    "anyOf": [
+                      {
+                        "$ref": "#/components/schemas/FeeType"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "feeAmount": {
+                    "type": [
+                      "integer",
+                      "null"
+                    ],
+                    "minimum": 1,
+                    "maximum": 1000000000,
+                    "description": "VND, số nguyên > 0: đơn giá buổi (`per_session`), học phí tháng (`monthly`) hoặc tổng tiền khóa (`course`)",
+                    "example": 150000
+                  },
+                  "feeRules": {
+                    "anyOf": [
+                      {
+                        "$ref": "#/components/schemas/FeeRules"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  }
+                },
+                "required": [
+                  "feeType",
+                  "feeAmount",
+                  "feeRules"
+                ],
+                "additionalProperties": false
+              },
+              "after": {
+                "type": "object",
+                "properties": {
+                  "feeType": {
+                    "anyOf": [
+                      {
+                        "$ref": "#/components/schemas/FeeType"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "feeAmount": {
+                    "type": [
+                      "integer",
+                      "null"
+                    ],
+                    "minimum": 1,
+                    "maximum": 1000000000,
+                    "description": "VND, số nguyên > 0: đơn giá buổi (`per_session`), học phí tháng (`monthly`) hoặc tổng tiền khóa (`course`)",
+                    "example": 150000
+                  },
+                  "feeRules": {
+                    "anyOf": [
+                      {
+                        "$ref": "#/components/schemas/FeeRules"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  }
+                },
+                "required": [
+                  "feeType",
+                  "feeAmount",
+                  "feeRules"
+                ],
+                "additionalProperties": false
+              },
+              "appliesFromPeriod": {
+                "type": "string",
+                "pattern": "^\\d{4}-\\d{2}$",
+                "description": "Kỳ thu `YYYY-MM` đầu tiên áp học phí mới: kỳ đầu tiên chưa tạo bản nháp (US-1.2 AC4); bản nháp và hóa đơn đã có không tính lại",
+                "example": "2027-01"
+              },
+              "overrideCount": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9007199254740991,
+                "description": "Số ghi danh chưa rời lớp đang có mức học phí riêng (đếm TRƯỚC lần sửa này); `feeOverrides = clear` xóa đúng các mức này"
+              }
+            },
+            "required": [
+              "before",
+              "after",
+              "appliesFromPeriod",
+              "overrideCount"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "subject",
+          "grade",
+          "mode",
+          "location",
+          "capacity",
+          "startDate",
+          "endDate",
+          "status",
+          "enrolledCount",
+          "feeType",
+          "feeAmount",
+          "feeRules",
+          "scheduleRules",
+          "notificationSettings",
+          "reminderMinutes",
+          "weeklyDigest",
+          "firstAttendedOn",
+          "readOnly",
+          "readOnlyReason",
+          "createdAt",
+          "feeChange"
+        ],
+        "additionalProperties": false,
+        "example": {
+          "id": "019b2c3f-5e01-7c20-9b01-000000000001",
+          "name": "Toán 9A",
+          "subject": "Toán",
+          "grade": 9,
+          "mode": "offline",
+          "location": "Nhà riêng, 12 Trần Phú",
+          "capacity": 20,
+          "startDate": "2026-12-14",
+          "endDate": null,
+          "status": "active",
+          "enrolledCount": 3,
+          "feeType": "per_session",
+          "feeAmount": 150000,
+          "feeRules": {
+            "chargeExcused": true,
+            "chargeUnexcused": true,
+            "deductCancelled": false,
+            "installments": 1
+          },
+          "scheduleRules": [
+            {
+              "id": "019b2c40-1a01-7a10-8a01-000000000001",
+              "weekday": 2,
+              "startTime": "18:00",
+              "durationMin": 90
+            },
+            {
+              "id": "019b2c40-1a01-7a10-8a01-000000000002",
+              "weekday": 4,
+              "startTime": "18:00",
+              "durationMin": 90
+            }
+          ],
+          "notificationSettings": {
+            "absence": true,
+            "grade": true,
+            "homework": true,
+            "invoice": true,
+            "dunning": true,
+            "schedule": true
+          },
+          "reminderMinutes": 60,
+          "weeklyDigest": true,
+          "firstAttendedOn": null,
+          "readOnly": false,
+          "readOnlyReason": null,
+          "createdAt": "2026-12-14T09:30:00+07:00",
+          "feeChange": {
+            "before": {
+              "feeType": "per_session",
+              "feeAmount": 150000,
+              "feeRules": {
+                "chargeExcused": true,
+                "chargeUnexcused": true,
+                "deductCancelled": false,
+                "installments": 1
+              }
+            },
+            "after": {
+              "feeType": "per_session",
+              "feeAmount": 180000,
+              "feeRules": {
+                "chargeExcused": true,
+                "chargeUnexcused": true,
+                "deductCancelled": false,
+                "installments": 1
+              }
+            },
+            "appliesFromPeriod": "2027-01",
+            "overrideCount": 2
+          }
         }
       },
       "Roster": {
@@ -17071,12 +17527,16 @@
             "type": "integer",
             "minimum": 0,
             "maximum": 9007199254740991
+          },
+          "impact": {
+            "$ref": "#/components/schemas/ScheduleImpact"
           }
         },
         "required": [
           "rules",
           "sessionsGenerated",
-          "sessionsRemoved"
+          "sessionsRemoved",
+          "impact"
         ],
         "additionalProperties": false,
         "example": {
@@ -17095,8 +17555,69 @@
             }
           ],
           "sessionsGenerated": 16,
-          "sessionsRemoved": 0
+          "sessionsRemoved": 0,
+          "impact": {
+            "sessionsChanged": 0,
+            "sessionsRemoved": 0,
+            "sessionsAdded": 16,
+            "sessionsKept": 0,
+            "firstAffectedOn": "2026-12-16",
+            "parentsToNotify": 0
+          }
         }
+      },
+      "ScheduleImpact": {
+        "type": "object",
+        "properties": {
+          "sessionsChanged": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991,
+            "description": "Buổi tương lai đổi giờ/thời lượng trong cùng ngày (một buổi cũ bị thay bằng một buổi mới cùng ngày)"
+          },
+          "sessionsRemoved": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991,
+            "description": "Buổi tương lai bị bỏ hẳn (ngày đó không còn buổi thay)"
+          },
+          "sessionsAdded": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991,
+            "description": "Buổi tương lai mới ở ngày trước đó không có buổi bị thay"
+          },
+          "sessionsKept": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991,
+            "description": "Buổi được giữ nguyên dù lịch đổi: đã qua, đã có điểm danh, đã dời riêng hoặc buổi bù (không tính buổi đã hủy)"
+          },
+          "firstAffectedOn": {
+            "description": "Ngày (giờ tenant) của buổi sớm nhất bị đổi/bỏ/thêm — \"Áp dụng từ buổi kế tiếp · T4 16/12\"; null = không buổi nào đổi",
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date",
+            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))$"
+          },
+          "parentsToNotify": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991,
+            "description": "Số phụ huynh đã kích hoạt tài khoản của học viên đang học lớp sẽ nhận thông báo đổi lịch; 0 khi không buổi nào đổi hoặc lớp tắt `notificationSettings.schedule`"
+          }
+        },
+        "required": [
+          "sessionsChanged",
+          "sessionsRemoved",
+          "sessionsAdded",
+          "sessionsKept",
+          "firstAffectedOn",
+          "parentsToNotify"
+        ],
+        "additionalProperties": false
       },
       "SessionList": {
         "type": "object",

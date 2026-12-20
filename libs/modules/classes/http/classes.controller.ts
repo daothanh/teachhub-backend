@@ -44,6 +44,8 @@ import {
   type ClassPage,
   classPageSchema,
   classSchema,
+  type ClassUpdated,
+  classUpdatedSchema,
   type CreateClassRequest,
   createClassRequestSchema,
   type CreateEnrollmentRequest,
@@ -135,18 +137,31 @@ export class ClassesController {
   @ApiOperation({
     summary: 'Sửa lớp (US-1.1)',
     description:
-      'Đổi ngày bắt đầu hoặc kết thúc thì buổi dự kiến tương lai được đối chiếu lại trong cùng giao dịch. Lớp đã lưu trữ → 409 `CONFLICT_STALE`.',
+      'Đổi ngày bắt đầu hoặc kết thúc thì buổi dự kiến tương lai được đối chiếu lại trong cùng giao dịch. Lớp đã lưu trữ → 409 `CONFLICT_STALE`. ' +
+      'Lớp đã có buổi điểm danh (`firstAttendedOn` khác null) mà đổi `startDate` → 409 `CLASS_HAS_ATTENDANCE`. ' +
+      'Gửi trường học phí thì phản hồi có `feeChange` (cũ → mới, kỳ áp dụng, số mức riêng; Figma J06); `feeOverrides: clear` xóa mức riêng của học viên. ' +
+      '`dryRun: true` = xem trước: chạy đúng logic rồi hủy giao dịch, không ghi gì và không lưu `Idempotency-Key` (không cần gửi; lần gọi thật vẫn bắt buộc), cùng mã lỗi như lần gọi thật.',
   })
-  @ApiOkResponse({ standardSchema: classSchema })
-  @ApiIdempotencyKey()
-  @ApiErrors('VALIDATION_FAILED', 'NOT_FOUND', 'CONFLICT_STALE')
+  @ApiOkResponse({ standardSchema: classUpdatedSchema })
+  @ApiIdempotencyKey(false)
+  @ApiErrors(
+    'VALIDATION_FAILED',
+    'NOT_FOUND',
+    'CONFLICT_STALE',
+    'CLASS_HAS_ATTENDANCE',
+  )
   update(
     @Ctx() ctx: RequestContext,
     @Req() req: FastifyRequest,
     @Res({ passthrough: true }) reply: FastifyReply,
     @Param('id', { schema: idParam }) id: string,
     @Body({ schema: updateClassRequestSchema }) body: UpdateClassRequest,
-  ): Promise<Class> {
+  ): Promise<ClassUpdated> {
+    if (body.dryRun) {
+      return this.tx.dryRun(ctx, (t) =>
+        this.classes.update(t, ctx.tenantId!, id, body),
+      );
+    }
     return this.idem.run(req, reply, ctx, async (t) => ({
       status: 200,
       body: await this.classes.update(t, ctx.tenantId!, id, body),

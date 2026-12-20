@@ -71,10 +71,11 @@ export class ScheduleController {
     description:
       'Thay toàn bộ quy tắc, sinh buổi "dự kiến" trong cùng giao dịch: từ ngày bắt đầu tới ngày kết thúc của lớp, hoặc cuốn chiếu 8 tuần nếu lớp không có ngày kết thúc. ' +
       'Chỉ buổi tương lai chưa điểm danh bị thay; buổi đã dạy giữ nguyên. Gửi lại cùng `Idempotency-Key` không sinh buổi trùng. ' +
-      'Trùng (thứ + giờ bắt đầu) hoặc giờ bắt đầu + thời lượng vượt 24:00 → 422 `VALIDATION_FAILED`; lớp đã lưu trữ → 409 `CONFLICT_STALE`.',
+      'Trùng (thứ + giờ bắt đầu) hoặc giờ bắt đầu + thời lượng vượt 24:00 → 422 `VALIDATION_FAILED`; lớp đã lưu trữ → 409 `CONFLICT_STALE`. ' +
+      '`impact` mô tả tác động lên buổi tương lai (Figma J04). `dryRun: true` = xem trước: chạy đúng logic rồi hủy giao dịch, không ghi gì và không lưu `Idempotency-Key` (không cần gửi; lần gọi thật vẫn bắt buộc), cùng mã lỗi như lần gọi thật.',
   })
   @ApiOkResponse({ standardSchema: scheduleRulesResultSchema })
-  @ApiIdempotencyKey()
+  @ApiIdempotencyKey(false)
   @ApiErrors('VALIDATION_FAILED', 'NOT_FOUND', 'CONFLICT_STALE')
   putRules(
     @Ctx() ctx: RequestContext,
@@ -84,6 +85,11 @@ export class ScheduleController {
     @Body({ schema: putScheduleRulesRequestSchema })
     body: PutScheduleRulesRequest,
   ): Promise<ScheduleRulesResult> {
+    if (body.dryRun) {
+      return this.tx.dryRun(ctx, (t) =>
+        this.schedule.putRules(t, ctx.tenantId!, id, body),
+      );
+    }
     return this.idem.run(req, reply, ctx, async (t) => ({
       status: 200,
       body: await this.schedule.putRules(t, ctx.tenantId!, id, body),
