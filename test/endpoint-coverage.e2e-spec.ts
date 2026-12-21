@@ -181,5 +181,8 @@ describe('phủ endpoint: test chéo + test âm auth', () => {
     expect(mb.items.map((m: { label: string }) => m.label)).toEqual([
       'Phụ huynh',
     ]);
+    // Múi giờ tenant (#223): mặc định của bảng tenants; vai trò không gắn tenant → null.
+    expect(ma.items[0].timezone).toBe('Asia/Ho_Chi_Minh');
+    expect(mb.items[0].timezone).toBeNull();
   });
 });

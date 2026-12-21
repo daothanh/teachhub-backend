@@ -181,6 +181,7 @@ describe('vai trò của user: /v1/me/*, @RequiresRole', () => {
           role: 'tenant_owner',
           label: 'Giáo viên · Cô Lan',
           tenantId,
+          timezone: 'Asia/Ho_Chi_Minh',
           studentId: null,
         },
         {
@@ -188,6 +189,7 @@ describe('vai trò của user: /v1/me/*, @RequiresRole', () => {
           role: 'parent',
           label: 'Phụ huynh',
           tenantId: null,
+          timezone: null,
           studentId: null,
         },
       ],

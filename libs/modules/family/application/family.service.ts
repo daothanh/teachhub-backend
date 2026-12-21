@@ -35,7 +35,8 @@ export class FamilyService {
             class_id: string | null;
             class_name: string | null;
             teacher_name: string;
-          }>(sql`select * from app_private.family_students()`)
+            charge_excused: boolean;
+          }>(sql`select * from app_private.family_students_fees()`)
         ).rows,
     );
     const byStudent = new Map<string, FamilyStudentList['items'][number]>();
@@ -50,6 +51,7 @@ export class FamilyService {
           id: r.class_id,
           name: r.class_name,
           teacherName: r.teacher_name,
+          chargeExcused: r.charge_excused,
         });
       }
       byStudent.set(r.student_id, item);

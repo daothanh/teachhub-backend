@@ -10,6 +10,10 @@ export const membershipSchema = z
     /** Nhãn hiển thị ở sheet chuyển vai trò (US-0.11 AC1). */
     label: z.string(),
     tenantId: z.uuid().nullable(),
+    timezone: z.string().nullable().meta({
+      description:
+        'Múi giờ IANA của tenant (vd. `Asia/Ho_Chi_Minh`) để đổi giờ UTC sang giờ tenant; null khi vai trò không gắn tenant',
+    }),
     studentId: z.uuid().nullable(),
   })
   .meta({ id: 'Membership' });
@@ -28,6 +32,7 @@ export const membershipsResponseSchema = z
           role: 'tenant_owner',
           label: 'Giáo viên · Cô Lan',
           tenantId: '019a8f3e-8a10-7e55-8c1d-0a1b2c3d4e5f',
+          timezone: 'Asia/Ho_Chi_Minh',
           studentId: null,
         },
         {
@@ -35,6 +40,7 @@ export const membershipsResponseSchema = z
           role: 'parent',
           label: 'Phụ huynh',
           tenantId: null,
+          timezone: null,
           studentId: null,
         },
         {
@@ -42,6 +48,7 @@ export const membershipsResponseSchema = z
           role: 'student',
           label: 'Học sinh',
           tenantId: null,
+          timezone: null,
           studentId: null,
         },
       ],
