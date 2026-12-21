@@ -19965,7 +19965,8 @@
                 {
                   "id": "019b2c3f-5e01-7c20-9b01-000000000001",
                   "name": "Toán 9A",
-                  "teacherName": "Cô Lan"
+                  "teacherName": "Cô Lan",
+                  "chargeExcused": false
                 }
               ]
             }
@@ -19998,12 +19999,17 @@
                 },
                 "teacherName": {
                   "type": "string"
+                },
+                "chargeExcused": {
+                  "type": "boolean",
+                  "description": "Buổi vắng có phép của con ở lớp này có bị tính tiền không (US-3.4 AC4). Lớp theo buổi: theo mức riêng của học viên, không có thì theo quy tắc lớp (mặc định true). Lớp theo tháng/trọn khóa: true (vắng không giảm học phí). Lớp chưa có học phí: false"
                 }
               },
               "required": [
                 "id",
                 "name",
-                "teacherName"
+                "teacherName",
+                "chargeExcused"
               ],
               "additionalProperties": false
             },

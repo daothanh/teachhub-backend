@@ -159,20 +159,69 @@ describe('family: phụ huynh xem con', () => {
     const items = res.json().items as {
       id: string;
       fullName: string;
-      classes: { id: string; name: string; teacherName: string }[];
+      classes: {
+        id: string;
+        name: string;
+        teacherName: string;
+        chargeExcused: boolean;
+      }[];
     }[];
     expect(items.map((i) => i.id).sort()).toEqual(
       [a.studentId, b.studentId].sort(),
     );
     const ofA = items.find((i) => i.id === a.studentId)!;
     expect(ofA.classes).toEqual([
-      { id: a.classId, name: 'Toán 9A', teacherName: 'Cô Lan' },
+      {
+        id: a.classId,
+        name: 'Toán 9A',
+        teacherName: 'Cô Lan',
+        chargeExcused: false,
+      },
     ]);
     expect(
       items.find((i) => i.id === b.studentId)!.classes[0]!.teacherName,
     ).toBe('Thầy Bình');
     expect(Object.keys(ofA).sort()).toEqual(['classes', 'fullName', 'id']);
     expect(res.body).not.toMatch(/ghi chú riêng|0912345678|dob|notes|phone/);
+  });
+
+  it('chargeExcused theo lớp (#233): theo buổi dùng mức riêng → quy tắc lớp → mặc định true; tháng true; chưa có học phí false', async () => {
+    const p = await mkParent();
+    const ruleOff = await child(A, p, 'A theo buổi tắt');
+    const overrideOn = await child(A, p, 'B theo buổi, mức riêng bật');
+    const dflt = await child(A, p, 'C theo buổi mặc định');
+    const monthly = await child(A, p, 'D theo tháng');
+    const free = await child(A, p, 'E chưa có học phí');
+    const fee = (classId: string, type: string, rules: object | null) =>
+      t.worker.query(
+        `update classes set fee_type = $2, fee_amount = 100000, fee_rules = $3 where id = $1`,
+        [classId, type, rules && JSON.stringify(rules)],
+      );
+    await fee(ruleOff.classId, 'per_session', { chargeExcused: false });
+    await fee(overrideOn.classId, 'per_session', { chargeExcused: false });
+    await fee(dflt.classId, 'per_session', null);
+    await fee(monthly.classId, 'monthly', { chargeExcused: false });
+    await t.worker.query(
+      `update enrollments set fee_override = '{"chargeExcused": true}' where class_id = $1`,
+      [overrideOn.classId],
+    );
+    const res = await call(p.token, 'GET', '/family/students');
+    expect(res.statusCode, res.body).toBe(200);
+    const byClass = new Map(
+      (
+        res.json().items as {
+          classes: { id: string; chargeExcused: boolean }[];
+        }[]
+      )
+        .flatMap((i) => i.classes)
+        .map((c) => [c.id, c.chargeExcused]),
+    );
+    expect(byClass.get(ruleOff.classId)).toBe(false);
+    expect(byClass.get(overrideOn.classId)).toBe(true);
+    expect(byClass.get(dflt.classId)).toBe(true);
+    expect(byClass.get(monthly.classId)).toBe(true);
+    expect(byClass.get(free.classId)).toBe(false);
+    expect(res.body).not.toMatch(/100000|feeAmount|feeRules/);
   });
 
   describe('chuyên cần theo tuần', () => {
@@ -322,6 +371,13 @@ describe('family: phụ huynh xem con', () => {
         `select * from app_private.family_students()`,
       );
       expect(new Set(fam.map((r) => r.student_id))).toEqual(
+        new Set([cx.studentId]),
+      );
+      const fees = await asUser<{ student_id: string }>(
+        x.userId,
+        `select * from app_private.family_students_fees()`,
+      );
+      expect(new Set(fees.map((r) => r.student_id))).toEqual(
         new Set([cx.studentId]),
       );
       const tz = await asUser(

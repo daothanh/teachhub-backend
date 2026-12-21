@@ -5,7 +5,7 @@ import {
 } from '@teachhub/modules/attendance';
 import { sessionStatusSchema } from '@teachhub/modules/schedule';
 
-// Dữ liệu đã lọc cho phụ huynh (Spec §4.5): không có liên hệ phụ huynh khác, ghi chú giáo viên, học phí.
+// Dữ liệu đã lọc cho phụ huynh (Spec §4.5): không có liên hệ phụ huynh khác, ghi chú giáo viên, số tiền học phí.
 
 export const familyStudentSchema = z
   .object({
@@ -17,6 +17,10 @@ export const familyStudentSchema = z
           id: z.uuid(),
           name: z.string(),
           teacherName: z.string(),
+          chargeExcused: z.boolean().meta({
+            description:
+              'Buổi vắng có phép của con ở lớp này có bị tính tiền không (US-3.4 AC4). Lớp theo buổi: theo mức riêng của học viên, không có thì theo quy tắc lớp (mặc định true). Lớp theo tháng/trọn khóa: true (vắng không giảm học phí). Lớp chưa có học phí: false',
+          }),
         }),
       )
       .meta({ description: 'Lớp con đang ghi danh' }),
@@ -40,6 +44,7 @@ export const familyStudentListSchema = z
               id: '019b2c3f-5e01-7c20-9b01-000000000001',
               name: 'Toán 9A',
               teacherName: 'Cô Lan',
+              chargeExcused: false,
             },
           ],
         },

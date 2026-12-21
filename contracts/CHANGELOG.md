@@ -2,6 +2,11 @@
 
 `contracts/openapi.json` sinh từ schema zod bằng `pnpm openapi:gen`; file này ghi endpoint thêm mới theo sprint. Chỉ thêm, không đổi endpoint cũ (CI chặn bằng `oasdiff`).
 
+## Phụ huynh biết buổi vắng có phép có bị tính tiền (issue #233, US-3.4 AC4; chỉ thêm, không có thay đổi phá vỡ)
+
+- `GET /family/students`: mỗi lớp trong `FamilyStudent.classes` thêm `chargeExcused: boolean` (luôn có mặt): buổi vắng có phép của con ở lớp đó có bị tính tiền không, khớp cách billing chốt kỳ. Lớp theo buổi (`per_session`): `feeOverride.chargeExcused` của ghi danh, không có thì `feeRules.chargeExcused` của lớp, không có thì `true`. Lớp theo tháng hoặc trọn khóa: `true` (vắng không làm giảm học phí, công tắc của lớp không có hiệu lực). Lớp chưa có học phí: `false`. Không lộ số tiền hay quy tắc khác.
+- Đọc qua hàm mới `app_private.family_students_fees()` (security definer, bọc `family_students()` nên cùng đường lọc `linked_student_ids()`; migration `0044_family_charge_excused`). `family_students()` giữ nguyên vì policy `files`/`payment_claims` phụ thuộc kiểu trả của nó.
+
 ## Múi giờ tenant trong vai trò + sửa ví dụ giờ điểm danh phụ huynh (issue #223; chỉ thêm, không có thay đổi phá vỡ)
 
 - `GET /me/memberships`: mỗi `Membership` thêm `timezone: string|null` (múi giờ IANA của tenant, vd. `Asia/Ho_Chi_Minh`; luôn có mặt, `null` khi vai trò không gắn tenant như `parent`, `student`). App dùng để hiện giờ theo giờ tenant thay vì múi giờ máy. `GET /auth/me` không trả vai trò nên không đổi.
