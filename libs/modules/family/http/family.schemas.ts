@@ -83,8 +83,13 @@ export const familyAttendanceWeekSchema = z
         sessionId: z.uuid(),
         classId: z.uuid(),
         className: z.string(),
-        startsAt: z.iso.datetime({ offset: true }),
-        endsAt: z.iso.datetime({ offset: true }),
+        startsAt: z.iso.datetime({ offset: true }).meta({
+          description:
+            'Giờ UTC (`Z`); app đổi sang giờ tenant bằng `Membership.timezone` hoặc múi giờ máy',
+        }),
+        endsAt: z.iso
+          .datetime({ offset: true })
+          .meta({ description: 'Giờ UTC (`Z`)' }),
         sessionStatus: sessionStatusSchema,
         isMakeup: z.boolean(),
         attendanceStatus: attendanceStatusSchema.nullable().meta({
@@ -113,8 +118,8 @@ export const familyAttendanceWeekSchema = z
           sessionId: '019b2c41-0001-7a10-8a01-000000000001',
           classId: '019b2c3f-5e01-7c20-9b01-000000000001',
           className: 'Toán 9A',
-          startsAt: '2026-12-15T18:00:00+07:00',
-          endsAt: '2026-12-15T19:30:00+07:00',
+          startsAt: '2026-12-15T11:00:00.000Z',
+          endsAt: '2026-12-15T12:30:00.000Z',
           sessionStatus: 'taught',
           isMakeup: false,
           attendanceStatus: 'present',
@@ -123,8 +128,8 @@ export const familyAttendanceWeekSchema = z
           sessionId: '019b2c41-0001-7a10-8a01-000000000002',
           classId: '019b2c3f-5e01-7c20-9b01-000000000001',
           className: 'Toán 9A',
-          startsAt: '2026-12-17T18:00:00+07:00',
-          endsAt: '2026-12-17T19:30:00+07:00',
+          startsAt: '2026-12-17T11:00:00.000Z',
+          endsAt: '2026-12-17T12:30:00.000Z',
           sessionStatus: 'taught',
           isMakeup: false,
           attendanceStatus: 'unexcused',

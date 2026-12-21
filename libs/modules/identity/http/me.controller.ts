@@ -90,6 +90,7 @@ export class MeController {
           tenantId: memberships.tenantId,
           studentId: memberships.studentId,
           tenantName: tenants.name,
+          timezone: tenants.timezone,
         })
         .from(memberships)
         .leftJoin(tenants, eq(tenants.id, memberships.tenantId))
@@ -110,6 +111,7 @@ export class MeController {
         role: r.role as MvpRole,
         label: label(r.role as MvpRole, r.tenantName),
         tenantId: r.tenantId,
+        timezone: r.timezone,
         studentId: r.studentId,
       }));
       // Vai trò gần nhất đã bị thu hồi → coi như chưa chọn.

@@ -2,6 +2,11 @@
 
 `contracts/openapi.json` sinh từ schema zod bằng `pnpm openapi:gen`; file này ghi endpoint thêm mới theo sprint. Chỉ thêm, không đổi endpoint cũ (CI chặn bằng `oasdiff`).
 
+## Múi giờ tenant trong vai trò + sửa ví dụ giờ điểm danh phụ huynh (issue #223; chỉ thêm, không có thay đổi phá vỡ)
+
+- `GET /me/memberships`: mỗi `Membership` thêm `timezone: string|null` (múi giờ IANA của tenant, vd. `Asia/Ho_Chi_Minh`; luôn có mặt, `null` khi vai trò không gắn tenant như `parent`, `student`). App dùng để hiện giờ theo giờ tenant thay vì múi giờ máy. `GET /auth/me` không trả vai trò nên không đổi.
+- `GET /family/students/{id}/attendance` (`FamilyAttendanceWeek.sessions[].startsAt`/`endsAt`): chỉ sửa ví dụ và mô tả cho khớp hành vi đang chạy: server trả giờ UTC dạng `toISOString()` (vd. `2026-12-15T11:00:00.000Z`), không phải offset `+07:00` như ví dụ cũ. Schema và hành vi API không đổi. Giờ của `AbsenceRequest` vẫn theo offset tenant như trước.
+
 ## Nhắc lịch trước buổi + bản tin tuần (US-2.5, US-6.4; chỉ thêm, không có thay đổi phá vỡ)
 
 - `Class` (mọi endpoint trả `Class`): thêm `reminderMinutes: 15|30|60|120|null` (null = tắt; lớp cũ và lớp mới mặc định `60`) và `weeklyDigest: boolean` (mặc định `true`), luôn có mặt. `PATCH /classes/{id}` nhận cả hai; giá trị khác 15/30/60/120 → 422 `VALIDATION_FAILED`. Migration `0043_classes_reminder_digest` (thêm index một phần `sessions_planned_starts_idx` cho job nhắc).
