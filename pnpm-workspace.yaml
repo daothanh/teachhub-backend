@@ -9,3 +9,8 @@ allowBuilds:
   msgpackr-extract: false
   protobufjs: false
   ssh2: false
+
+# CVE-2026-144302/144303 (HIGH, Trivy chặn image): websocket-driver đi theo firebase-admin → faye-websocket.
+# Bỏ khi firebase-admin tự kéo bản >= 0.8.3.
+overrides:
+  websocket-driver: ^0.8.3
