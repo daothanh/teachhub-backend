@@ -115,12 +115,19 @@ export const dunningStepStatusSchema = z
       '`pending` = chờ tới mốc, `sent` = đã gửi, `cancelled` = hủy do thu đủ, tắt nhắc, hóa đơn hủy hoặc tenant tắt nhắc',
   });
 
+export const reminderKindSchema = z.enum(['auto', 'manual']).meta({
+  id: 'ReminderKind',
+  description:
+    '`auto` = mốc nhắc tự động theo lịch tenant; `manual` = giáo viên bấm "Nhắc ngay" (`POST /invoices/{id}/reminders`): luôn `status = sent`, `scheduledFor` = `sentAt`, `offsetDays` = ngày so với hạn lúc gửi. Client PHẢI coi `kind` thiếu hoặc giá trị lạ như `auto` (pod api bản cũ trong lúc triển khai cuốn chiếu chưa trả trường này)',
+});
+
 export const dunningStepSchema = z
   .object({
     offsetDays: z.int(),
     scheduledFor: z.iso.datetime({ offset: true }),
     status: dunningStepStatusSchema,
     sentAt: z.iso.datetime({ offset: true }).nullable(),
+    kind: reminderKindSchema,
   })
   .meta({ id: 'DunningStep' });
 
@@ -140,7 +147,7 @@ export const invoiceDunningSchema = z
       }),
     steps: z.array(dunningStepSchema).meta({
       description:
-        'Các mốc đã lập theo thứ tự thời gian; rỗng với bản nháp và hóa đơn 0 đ (không nhắc, US-1.3 AC3)',
+        'Các mốc đã lập theo thứ tự thời gian, gồm cả lời nhắc thủ công (`kind = manual`); rỗng với bản nháp và hóa đơn 0 đ (không nhắc, US-1.3 AC3)',
     }),
   })
   .meta({
@@ -157,14 +164,52 @@ export const invoiceDunningSchema = z
           scheduledFor: '2027-01-09T09:00:00+07:00',
           status: 'sent',
           sentAt: '2027-01-09T09:00:12+07:00',
+          kind: 'auto',
         },
         {
           offsetDays: 0,
           scheduledFor: '2027-01-10T09:00:00+07:00',
           status: 'pending',
           sentAt: null,
+          kind: 'auto',
         },
       ],
     },
   });
 export type InvoiceDunning = z.infer<typeof invoiceDunningSchema>;
+
+// ---- Nhắc ngay (T11) ----
+
+export const reminderChannelSchema = z
+  .enum(['in_app', 'push', 'email'])
+  .meta({ id: 'ReminderChannel' });
+
+export const manualReminderSchema = z
+  .object({
+    id: z.uuid(),
+    invoiceId: z.uuid(),
+    invoiceCode: z.string().nullable(),
+    offsetDays: z.int().meta({
+      description:
+        'Ngày so với hạn thanh toán lúc gửi (âm = trước hạn, 0 = đúng hạn, dương = quá hạn); dùng để dựng chữ như nhắc tự động',
+    }),
+    sentAt: z.iso.datetime({ offset: true }),
+    channels: z.array(reminderChannelSchema).meta({
+      description:
+        'Kênh sẽ dùng, giống nhắc tự động: `in_app` + `push` (tới thiết bị phụ huynh đã đăng ký) cho phụ huynh có tài khoản, thêm `email` khi ít nhất một người trong số đó có email. Gửi bất đồng bộ qua outbox: 201 nghĩa là đã ghi nhận và xếp hàng, không bảo đảm phụ huynh đã nhận. Trong giờ yên lặng của tenant (US-6.5) tin được hoãn tới hết khung như nhắc tự động',
+    }),
+  })
+  .meta({
+    id: 'ManualReminder',
+    description:
+      'Lời nhắc học phí giáo viên vừa gửi ("Nhắc ngay", T11). Hiện cùng lịch sử nhắc ở `GET /invoices/{id}/dunning` (`steps`) và `GET /receivables/{studentId}` (`reminders`) với `kind = manual`',
+    example: {
+      id: '019c0d50-0001-7b30-8c01-000000000001',
+      invoiceId: '019c0a10-0001-7b30-8c01-000000000001',
+      invoiceCode: 'TH-25K7Q9',
+      offsetDays: 3,
+      sentAt: '2027-01-13T10:15:00+07:00',
+      channels: ['in_app', 'push', 'email'],
+    },
+  });
+export type ManualReminder = z.infer<typeof manualReminderSchema>;

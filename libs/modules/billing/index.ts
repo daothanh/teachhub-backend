@@ -32,3 +32,4 @@ export {
   studentReceivableHistorySchema,
   type StudentReceivableHistory,
 } from './http/receivables.schemas.js';
+export { invoiceClassSettings } from './application/invoice-classes.js';

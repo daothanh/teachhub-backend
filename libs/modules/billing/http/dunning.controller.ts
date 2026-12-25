@@ -1,14 +1,32 @@
-import { Body, Controller, Get, Param, Put, Query } from '@nestjs/common';
+import {
+  Body,
+  Controller,
+  Get,
+  Param,
+  Post,
+  Put,
+  Query,
+  Req,
+  Res,
+} from '@nestjs/common';
 import { Throttle } from '@nestjs/throttler';
 import {
   ApiBearerAuth,
+  ApiCreatedResponse,
   ApiOkResponse,
   ApiOperation,
   ApiTags,
 } from '@nestjs/swagger';
+import type { FastifyReply, FastifyRequest } from 'fastify';
 import { z } from 'zod';
-import { ApiErrors, Ctx, type RequestContext } from '@teachhub/core';
+import {
+  ApiErrors,
+  ApiIdempotencyKey,
+  Ctx,
+  type RequestContext,
+} from '@teachhub/core';
 import { TxService } from '@teachhub/db';
+import { Idempotency } from '@teachhub/infra';
 import { RequiresRole } from '@teachhub/modules/identity';
 import { DunningService } from '../application/dunning.service.js';
 import {
@@ -22,6 +40,8 @@ import {
   enrollmentDunningResultSchema,
   type InvoiceDunning,
   invoiceDunningSchema,
+  type ManualReminder,
+  manualReminderSchema,
   type PutEnrollmentDunningRequest,
   putEnrollmentDunningRequestSchema,
   type UpdateDunningSettingsRequest,
@@ -31,7 +51,7 @@ import {
 const idParam = z.uuid();
 
 // Hợp đồng Sprint 6 (S5-FL-09, S5-CT-01); S6-BE-04. Chỉ `tenant_owner`. Id của tenant khác → 404.
-// Các `PUT` tự lặp được (đặt giá trị) nên không cần `Idempotency-Key`.
+// Các `PUT` tự lặp được (đặt giá trị) nên không cần `Idempotency-Key`; `POST …/reminders` (gửi tin) thì cần.
 @ApiTags('billing')
 @ApiBearerAuth('bearer')
 @RequiresRole('tenant_owner')
@@ -40,6 +60,7 @@ const idParam = z.uuid();
 export class DunningController {
   constructor(
     private readonly tx: TxService,
+    private readonly idem: Idempotency,
     private readonly dunning: DunningService,
   ) {}
 
@@ -133,5 +154,41 @@ export class DunningController {
     return this.tx.run(ctx, (t) =>
       this.dunning.forInvoice(t, ctx.tenantId!, id),
     );
+  }
+
+  @Post('invoices/:id/reminders')
+  @Throttle({ default: { limit: 20, ttl: 60_000 } })
+  @ApiOperation({
+    summary: 'Nhắc ngay: gửi lời nhắc học phí cho phụ huynh (T11 "Nhắc ngay")',
+    description:
+      'Gửi một lời nhắc bây giờ, cùng nội dung và kênh với nhắc tự động (US-7.5 AC4: "DayHoc nhắc…" kèm số còn nợ, hạn, nút mở hóa đơn; thông báo trong app + push cho phụ huynh đã có tài khoản, email nếu có), gửi bất đồng bộ qua outbox `payment_reminder`. ' +
+      'Vẫn gửi khi tenant hoặc học viên đã tắt nhắc nợ tự động (`PUT /tenant/settings/dunning`, `PUT /enrollments/{id}/dunning`): đây là thao tác chủ động của giáo viên. Giờ yên lặng (US-6.5) áp như nhắc tự động: gửi trong khung thì tin được hoãn tới hết khung. Không đổi lịch nhắc tự động. ' +
+      'Không gửi được → 409 `INVOICE_NOT_REMINDABLE`, không ghi gì và không tính giãn cách 24 giờ; `details.reason`: `status` = hóa đơn không phải `issued`/`partially_paid` (nháp, đã hủy, đã thu đủ, chờ xác nhận chuyển khoản; `details.status` là trạng thái hiện tại), `settled` = còn nợ 0 (vd. đã chuyển hết nợ sang kỳ sau), `student_left` = học viên đã nghỉ, `class_dunning_disabled` = mọi lớp của hóa đơn đã tắt loại thông báo nhắc nợ (US-6.2), `no_parent_account` = chưa phụ huynh nào có tài khoản để nhận. ' +
+      'Mỗi hóa đơn tối đa một lời nhắc thủ công mỗi 24 giờ (không tính nhắc tự động) → 409 `REMINDER_TOO_SOON`, `details.retryAfter` = thời điểm được nhắc lại (giờ tenant). ' +
+      'Hóa đơn của tenant khác hoặc không tồn tại → 404. Gọi lại cùng `Idempotency-Key` trả đúng kết quả cũ, không gửi thêm. Giới hạn 20 lần/phút/user (429 `RATE_LIMITED`).',
+  })
+  @ApiCreatedResponse({ standardSchema: manualReminderSchema })
+  @ApiIdempotencyKey()
+  @ApiErrors(
+    'VALIDATION_FAILED',
+    'NOT_FOUND',
+    'INVOICE_NOT_REMINDABLE',
+    'REMINDER_TOO_SOON',
+    'RATE_LIMITED',
+  )
+  remind(
+    @Ctx() ctx: RequestContext,
+    @Req() req: FastifyRequest,
+    @Res({ passthrough: true }) reply: FastifyReply,
+    @Param('id', { schema: idParam }) id: string,
+  ): Promise<ManualReminder> {
+    return this.idem.run(req, reply, ctx, async (t) => ({
+      status: 201,
+      body: await this.dunning.sendManual(
+        t,
+        { tenantId: ctx.tenantId!, userId: ctx.userId! },
+        id,
+      ),
+    }));
   }
 }

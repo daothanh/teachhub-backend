@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
+  daysFromDue,
+  manualReminderRetryAfter,
   DEFAULT_OFFSETS_DAYS,
   inSendWindow,
   isDunnable,
@@ -149,5 +151,30 @@ describe('reminderCopy: do hệ thống đứng tên, có số còn nợ và h�
       'đến hạn hôm nay',
     );
     expect(reminderCopy({ ...a, offsetDays: 0 }).body).toContain('1.200.000 đ');
+  });
+});
+
+describe('manualReminderRetryAfter: một lần nhắc thủ công mỗi 24 giờ', () => {
+  const last = new Date('2027-01-10T02:00:00Z');
+  it('chưa nhắc lần nào → gửi được', () => {
+    expect(manualReminderRetryAfter(null, last)).toBeNull();
+  });
+  it('chưa đủ 24 giờ → trả thời điểm được nhắc lại', () => {
+    expect(
+      manualReminderRetryAfter(last, new Date('2027-01-11T01:59:59Z')),
+    ).toEqual(new Date('2027-01-11T02:00:00Z'));
+  });
+  it('đúng 24 giờ → gửi được', () => {
+    expect(
+      manualReminderRetryAfter(last, new Date('2027-01-11T02:00:00Z')),
+    ).toBeNull();
+  });
+});
+
+describe('daysFromDue: ngày so với hạn', () => {
+  it('trước hạn âm, đúng hạn 0, quá hạn dương (qua tháng)', () => {
+    expect(daysFromDue('2027-01-09', '2027-01-10')).toBe(-1);
+    expect(daysFromDue('2027-01-10', '2027-01-10')).toBe(0);
+    expect(daysFromDue('2027-02-02', '2027-01-10')).toBe(23);
   });
 });

@@ -16,26 +16,40 @@ import {
   dunningJobs,
   enrollments,
   invoices,
+  manualReminders,
+  recordOutboxEvent,
+  students,
   tenants,
   type Tx,
   writeAudit,
 } from '@teachhub/db';
-import { formatInZone, zonedToInstant } from '@teachhub/modules/schedule';
+import {
+  formatInZone,
+  localDate,
+  zonedToInstant,
+} from '@teachhub/modules/schedule';
 import {
   type DunningPreview,
   type DunningPreviewQuery,
   type DunningSettings,
   type EnrollmentDunningResult,
   type InvoiceDunning,
+  type ManualReminder,
   type UpdateDunningSettingsRequest,
 } from '../http/dunning.schemas.js';
 import {
+  daysFromDue,
   isDunnable,
+  manualReminderRetryAfter,
+  PAYMENT_REMINDER,
+  type PaymentReminderPayload,
   parseDunningSettings,
   reminderCopy,
   SEND_TIME,
 } from '../domain/dunning.js';
 import { addDays } from '../domain/billing-period.js';
+import { remainingOf } from '../domain/payment.js';
+import { invoiceClassSettings } from './invoice-classes.js';
 import type { Actor } from './billing.service.js';
 
 const DEFAULT_TZ = 'Asia/Ho_Chi_Minh';
@@ -44,6 +58,7 @@ const CHUNK = 1000;
 type Reason =
   'settled' | 'void' | 'student_disabled' | 'tenant_disabled' | 'claim_pending';
 type JobRow = typeof dunningJobs.$inferSelect;
+type ManualRow = typeof manualReminders.$inferSelect;
 
 interface InvoiceFacts {
   id: string;
@@ -347,11 +362,24 @@ export class DunningService {
         ),
       )
       .orderBy(asc(dunningJobs.scheduledFor), asc(dunningJobs.id));
+    const manual = await tx
+      .select()
+      .from(manualReminders)
+      .where(
+        and(
+          eq(manualReminders.tenantId, tenantId),
+          eq(manualReminders.invoiceId, invoiceId),
+        ),
+      );
+    const all = [
+      ...steps.map((s) => ({ at: s.scheduledFor, step: toStep(s, tz) })),
+      ...manual.map((m) => ({ at: m.sentAt, step: toManualStep(m, tz) })),
+    ].sort((a, b) => a.at.getTime() - b.at.getTime());
     return {
       invoiceId,
       enabled: disabledReason === null,
       disabledReason,
-      steps: steps.map((s) => toStep(s, tz)),
+      steps: all.map((x) => x.step),
     };
   }
 
@@ -376,13 +404,177 @@ export class DunningService {
       )
       .orderBy(desc(dunningJobs.scheduledFor), desc(dunningJobs.id))
       .limit(50);
+    const manual = await tx
+      .select({ m: manualReminders, code: invoices.code })
+      .from(manualReminders)
+      .innerJoin(
+        invoices,
+        and(
+          eq(invoices.tenantId, manualReminders.tenantId),
+          eq(invoices.id, manualReminders.invoiceId),
+        ),
+      )
+      .where(
+        and(
+          eq(manualReminders.tenantId, tenantId),
+          eq(invoices.studentId, studentId),
+        ),
+      )
+      .orderBy(desc(manualReminders.sentAt), desc(manualReminders.id))
+      .limit(50);
+    const all = [
+      ...rows.map((r) => ({
+        at: r.j.scheduledFor,
+        invoiceId: r.j.invoiceId,
+        code: r.code,
+        step: toStep(r.j, tz),
+      })),
+      ...manual.map((r) => ({
+        at: r.m.sentAt,
+        invoiceId: r.m.invoiceId,
+        code: r.code,
+        step: toManualStep(r.m, tz),
+      })),
+    ]
+      .sort((a, b) => b.at.getTime() - a.at.getTime())
+      .slice(0, 50);
     return {
       enabled: await this.studentEnabled(tx, tenantId, studentId),
-      reminders: rows.map((r) => ({
-        invoiceId: r.j.invoiceId,
+      reminders: all.map((r) => ({
+        invoiceId: r.invoiceId,
         invoiceCode: r.code,
-        ...toStep(r.j, tz),
+        ...r.step,
       })),
+    };
+  }
+
+  // ---- nhắc ngay ----
+
+  /**
+   * "Nhắc ngay" (T11): gửi một lời nhắc cho phụ huynh bây giờ, cùng nội dung và kênh với nhắc tự động (outbox `payment_reminder`).
+   * Không phụ thuộc công tắc nhắc tự động của tenant/học viên (đây là thao tác chủ động của giáo viên). Khóa hóa đơn để hai yêu
+   * cầu song song không cùng lọt giãn cách 24 giờ. Chỉ hóa đơn `issued`/`partially_paid` còn nợ thật.
+   * Không ai nhận được (học viên đã nghỉ, mọi lớp tắt loại `dunning`, không phụ huynh nào có tài khoản) → từ chối kèm lý do, không
+   * ghi gì; cùng điều kiện với `PaymentReminderNotifier` (sửa một bên thì sửa cả bên kia).
+   */
+  async sendManual(
+    tx: Tx,
+    actor: Actor,
+    invoiceId: string,
+  ): Promise<ManualReminder> {
+    const { tenantId, userId } = actor;
+    const [inv] = await tx
+      .select({
+        id: invoices.id,
+        studentId: invoices.studentId,
+        code: invoices.code,
+        status: invoices.status,
+        totalAmount: invoices.totalAmount,
+        paidAmount: invoices.paidAmount,
+        carriedAmount: invoices.carriedAmount,
+        dueDate: billingPeriods.dueDate,
+      })
+      .from(invoices)
+      .innerJoin(
+        billingPeriods,
+        and(
+          eq(billingPeriods.tenantId, invoices.tenantId),
+          eq(billingPeriods.id, invoices.periodId),
+        ),
+      )
+      .where(and(eq(invoices.tenantId, tenantId), eq(invoices.id, invoiceId)))
+      .for('update', { of: invoices });
+    if (!inv) throw new AppException('NOT_FOUND');
+    if (!isDunnable(inv))
+      throw new AppException('INVOICE_NOT_REMINDABLE', {
+        reason:
+          inv.status === 'issued' || inv.status === 'partially_paid'
+            ? 'settled'
+            : 'status',
+        status: inv.status,
+      });
+    const block = (reason: string) =>
+      new AppException('INVOICE_NOT_REMINDABLE', {
+        reason,
+        status: inv.status,
+      });
+    const [st] = await tx
+      .select({ status: students.status })
+      .from(students)
+      .where(
+        and(eq(students.tenantId, tenantId), eq(students.id, inv.studentId)),
+      );
+    if (!st || st.status === 'left') throw block('student_left');
+    const classes = await invoiceClassSettings(
+      tx,
+      tenantId,
+      invoiceId,
+      inv.studentId,
+    );
+    if (
+      classes.length &&
+      classes.every(
+        (c) => (c as Record<string, unknown> | null)?.dunning === false,
+      )
+    )
+      throw block('class_dunning_disabled');
+    const [aud] = (
+      await tx.execute<{ recipients: number; with_email: number }>(
+        sql`select * from app_private.payment_reminder_recipients(${inv.studentId}::uuid)`,
+      )
+    ).rows;
+    if (!aud?.recipients) throw block('no_parent_account');
+    const { tz } = await this.tenant(tx, tenantId);
+    const now = new Date();
+    const [last] = await tx
+      .select({ sentAt: manualReminders.sentAt })
+      .from(manualReminders)
+      .where(
+        and(
+          eq(manualReminders.tenantId, tenantId),
+          eq(manualReminders.invoiceId, invoiceId),
+        ),
+      )
+      .orderBy(desc(manualReminders.sentAt))
+      .limit(1);
+    const retryAfter = manualReminderRetryAfter(last?.sentAt ?? null, now);
+    if (retryAfter)
+      throw new AppException('REMINDER_TOO_SOON', {
+        retryAfter: formatInZone(retryAfter, tz),
+      });
+    const row = {
+      id: uuidv7(),
+      tenantId,
+      invoiceId,
+      offsetDays: daysFromDue(localDate(now, tz), inv.dueDate),
+      sentAt: now,
+      createdBy: userId,
+    };
+    await tx.insert(manualReminders).values(row);
+    await recordOutboxEvent(tx, {
+      tenantId,
+      type: PAYMENT_REMINDER,
+      payload: {
+        invoiceId,
+        studentId: inv.studentId,
+        offsetDays: row.offsetDays,
+        remainingAmount: remainingOf(
+          inv.totalAmount,
+          inv.paidAmount,
+          inv.carriedAmount,
+        ),
+        dueDate: inv.dueDate,
+      } satisfies PaymentReminderPayload,
+    });
+    return {
+      id: row.id,
+      invoiceId,
+      invoiceCode: inv.code,
+      offsetDays: row.offsetDays,
+      sentAt: formatInZone(now, tz),
+      channels: aud.with_email
+        ? ['in_app', 'push', 'email']
+        : ['in_app', 'push'],
     };
   }
 
@@ -514,4 +706,13 @@ const toStep = (s: JobRow, tz: string) => ({
   scheduledFor: formatInZone(s.scheduledFor, tz),
   status: s.status as 'pending' | 'sent' | 'cancelled',
   sentAt: s.sentAt ? formatInZone(s.sentAt, tz) : null,
+  kind: 'auto' as const,
+});
+
+const toManualStep = (m: ManualRow, tz: string) => ({
+  offsetDays: m.offsetDays,
+  scheduledFor: formatInZone(m.sentAt, tz),
+  status: 'sent' as const,
+  sentAt: formatInZone(m.sentAt, tz),
+  kind: 'manual' as const,
 });

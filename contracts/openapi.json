@@ -5597,6 +5597,115 @@
         ]
       }
     },
+    "/v1/invoices/{id}/reminders": {
+      "post": {
+        "description": "Gửi một lời nhắc bây giờ, cùng nội dung và kênh với nhắc tự động (US-7.5 AC4: \"DayHoc nhắc…\" kèm số còn nợ, hạn, nút mở hóa đơn; thông báo trong app + push cho phụ huynh đã có tài khoản, email nếu có), gửi bất đồng bộ qua outbox `payment_reminder`. Vẫn gửi khi tenant hoặc học viên đã tắt nhắc nợ tự động (`PUT /tenant/settings/dunning`, `PUT /enrollments/{id}/dunning`): đây là thao tác chủ động của giáo viên. Giờ yên lặng (US-6.5) áp như nhắc tự động: gửi trong khung thì tin được hoãn tới hết khung. Không đổi lịch nhắc tự động. Không gửi được → 409 `INVOICE_NOT_REMINDABLE`, không ghi gì và không tính giãn cách 24 giờ; `details.reason`: `status` = hóa đơn không phải `issued`/`partially_paid` (nháp, đã hủy, đã thu đủ, chờ xác nhận chuyển khoản; `details.status` là trạng thái hiện tại), `settled` = còn nợ 0 (vd. đã chuyển hết nợ sang kỳ sau), `student_left` = học viên đã nghỉ, `class_dunning_disabled` = mọi lớp của hóa đơn đã tắt loại thông báo nhắc nợ (US-6.2), `no_parent_account` = chưa phụ huynh nào có tài khoản để nhận. Mỗi hóa đơn tối đa một lời nhắc thủ công mỗi 24 giờ (không tính nhắc tự động) → 409 `REMINDER_TOO_SOON`, `details.retryAfter` = thời điểm được nhắc lại (giờ tenant). Hóa đơn của tenant khác hoặc không tồn tại → 404. Gọi lại cùng `Idempotency-Key` trả đúng kết quả cũ, không gửi thêm. Giới hạn 20 lần/phút/user (429 `RATE_LIMITED`).",
+        "operationId": "dunning_remind",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "description": "UUID, giữ nguyên khi thử lại hoặc phát lại từ outbox",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ManualReminder"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "UNAUTHENTICATED, TOKEN_EXPIRED",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "FORBIDDEN",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "NOT_FOUND",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "INVOICE_NOT_REMINDABLE, REMINDER_TOO_SOON\n\nIDEMPOTENCY_IN_PROGRESS",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "VALIDATION_FAILED\n\nIDEMPOTENCY_KEY_REUSED",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "RATE_LIMITED",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Nhắc ngay: gửi lời nhắc học phí cho phụ huynh (T11 \"Nhắc ngay\")",
+        "tags": [
+          "billing"
+        ]
+      }
+    },
     "/v1/receivables": {
       "get": {
         "description": "Mỗi dòng một học viên còn nợ: tên, lớp, số nợ, nhóm tuổi nợ 0–30 / 31–60 / > 60 ngày tính từ hạn thanh toán của hóa đơn cũ nhất còn nợ (US-8.3 AC1). Mặc định sắp theo số nợ giảm dần, `summary` có tổng theo từng nhóm (AC2). Lọc: `agingBucket` (`0-30`, `31-60`, `over-60`), `classId`, `q` (tên học viên, không dấu); `summary` tính theo `classId` và `q` đang áp, không theo `agingBucket`; sắp: `sortField` (`amount`, `overdueDays`, `studentName`), `sortOrder`; phân trang offset `page`, `pageSize`. Giá trị ngoài danh sách → 422 `VALIDATION_FAILED`. Số tiền là số nguyên đồng. Mở một dòng bằng `GET /receivables/{studentId}`.",
@@ -6108,6 +6217,101 @@
           }
         ],
         "summary": "Các lần phụ huynh báo đã chuyển khoản của một hóa đơn (US-7.7)",
+        "tags": [
+          "billing"
+        ]
+      }
+    },
+    "/v1/payment-claims": {
+      "get": {
+        "description": "Mới trước (`createdAt`), phân trang offset `page`, `pageSize` (mặc định 20, tối đa 100). Lọc `status` (`pending`, `confirmed`, `rejected`); bỏ trống = mọi trạng thái. Mỗi dòng gồm các trường của `PaymentClaim` và thông tin hóa đơn (mã, kỳ, còn nợ, hạn), học viên, tên lớp để hiện danh sách mà không gọi thêm; xử lý bằng `POST /payment-claims/{id}/resolve`. Chỉ thấy lần báo của tenant đang chọn. Giá trị lọc ngoài danh sách → 422 `VALIDATION_FAILED`.",
+        "operationId": "paymentClaims_listTenant",
+        "parameters": [
+          {
+            "name": "page",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "default": 1,
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 10000
+            }
+          },
+          {
+            "name": "pageSize",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "default": 20,
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100
+            }
+          },
+          {
+            "name": "status",
+            "required": false,
+            "in": "query",
+            "description": "Chỉ lần báo ở trạng thái này; bỏ trống = mọi trạng thái. T11 dùng `pending`",
+            "schema": {
+              "description": "Chỉ lần báo ở trạng thái này; bỏ trống = mọi trạng thái. T11 dùng `pending`",
+              "allOf": [
+                {
+                  "$ref": "#/components/schemas/PaymentClaimStatus"
+                }
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TenantPaymentClaimPage"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "UNAUTHENTICATED, TOKEN_EXPIRED",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "FORBIDDEN",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "VALIDATION_FAILED",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Các lần phụ huynh báo đã chuyển khoản của cả tenant (T11 \"Phụ huynh báo đã chuyển\")",
         "tags": [
           "billing"
         ]
@@ -14571,6 +14775,9 @@
             ],
             "format": "date-time",
             "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/ReminderKind"
           }
         },
         "required": [
@@ -14579,7 +14786,8 @@
           "offsetDays",
           "scheduledFor",
           "status",
-          "sentAt"
+          "sentAt",
+          "kind"
         ],
         "additionalProperties": false
       },
@@ -14591,6 +14799,14 @@
           "cancelled"
         ],
         "description": "`pending` = chờ tới mốc, `sent` = đã gửi, `cancelled` = hủy do thu đủ, tắt nhắc, hóa đơn hủy hoặc tenant tắt nhắc"
+      },
+      "ReminderKind": {
+        "type": "string",
+        "enum": [
+          "auto",
+          "manual"
+        ],
+        "description": "`auto` = mốc nhắc tự động theo lịch tenant; `manual` = giáo viên bấm \"Nhắc ngay\" (`POST /invoices/{id}/reminders`): luôn `status = sent`, `scheduledFor` = `sentAt`, `offsetDays` = ngày so với hạn lúc gửi. Client PHẢI coi `kind` thiếu hoặc giá trị lạ như `auto` (pod api bản cũ trong lúc triển khai cuốn chiếu chưa trả trường này)"
       },
       "StudentDuplicateErrorBody": {
         "type": "object",
@@ -16362,7 +16578,7 @@
             "items": {
               "$ref": "#/components/schemas/DunningStep"
             },
-            "description": "Các mốc đã lập theo thứ tự thời gian; rỗng với bản nháp và hóa đơn 0 đ (không nhắc, US-1.3 AC3)"
+            "description": "Các mốc đã lập theo thứ tự thời gian, gồm cả lời nhắc thủ công (`kind = manual`); rỗng với bản nháp và hóa đơn 0 đ (không nhắc, US-1.3 AC3)"
           }
         },
         "required": [
@@ -16382,13 +16598,15 @@
               "offsetDays": -1,
               "scheduledFor": "2027-01-09T09:00:00+07:00",
               "status": "sent",
-              "sentAt": "2027-01-09T09:00:12+07:00"
+              "sentAt": "2027-01-09T09:00:12+07:00",
+              "kind": "auto"
             },
             {
               "offsetDays": 0,
               "scheduledFor": "2027-01-10T09:00:00+07:00",
               "status": "pending",
-              "sentAt": null
+              "sentAt": null,
+              "kind": "auto"
             }
           ]
         }
@@ -16416,15 +16634,88 @@
             ],
             "format": "date-time",
             "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/ReminderKind"
           }
         },
         "required": [
           "offsetDays",
           "scheduledFor",
           "status",
-          "sentAt"
+          "sentAt",
+          "kind"
         ],
         "additionalProperties": false
+      },
+      "ManualReminder": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+          },
+          "invoiceId": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+          },
+          "invoiceCode": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "offsetDays": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991,
+            "description": "Ngày so với hạn thanh toán lúc gửi (âm = trước hạn, 0 = đúng hạn, dương = quá hạn); dùng để dựng chữ như nhắc tự động"
+          },
+          "sentAt": {
+            "type": "string",
+            "format": "date-time",
+            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+          },
+          "channels": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ReminderChannel"
+            },
+            "description": "Kênh sẽ dùng, giống nhắc tự động: `in_app` + `push` (tới thiết bị phụ huynh đã đăng ký) cho phụ huynh có tài khoản, thêm `email` khi ít nhất một người trong số đó có email. Gửi bất đồng bộ qua outbox: 201 nghĩa là đã ghi nhận và xếp hàng, không bảo đảm phụ huynh đã nhận. Trong giờ yên lặng của tenant (US-6.5) tin được hoãn tới hết khung như nhắc tự động"
+          }
+        },
+        "required": [
+          "id",
+          "invoiceId",
+          "invoiceCode",
+          "offsetDays",
+          "sentAt",
+          "channels"
+        ],
+        "additionalProperties": false,
+        "description": "Lời nhắc học phí giáo viên vừa gửi (\"Nhắc ngay\", T11). Hiện cùng lịch sử nhắc ở `GET /invoices/{id}/dunning` (`steps`) và `GET /receivables/{studentId}` (`reminders`) với `kind = manual`",
+        "example": {
+          "id": "019c0d50-0001-7b30-8c01-000000000001",
+          "invoiceId": "019c0a10-0001-7b30-8c01-000000000001",
+          "invoiceCode": "TH-25K7Q9",
+          "offsetDays": 3,
+          "sentAt": "2027-01-13T10:15:00+07:00",
+          "channels": [
+            "in_app",
+            "push",
+            "email"
+          ]
+        }
+      },
+      "ReminderChannel": {
+        "type": "string",
+        "enum": [
+          "in_app",
+          "push",
+          "email"
+        ]
       },
       "AgingBucket": {
         "type": "string",
@@ -16984,6 +17275,237 @@
         ],
         "additionalProperties": false,
         "description": "Mọi lần báo của hóa đơn, mới trước, gồm đã xác nhận và bị từ chối. Không phân trang: một hóa đơn có ít lần báo"
+      },
+      "TenantPaymentClaimPage": {
+        "type": "object",
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TenantPaymentClaim"
+            }
+          },
+          "total": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "page": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9007199254740991
+          },
+          "pageSize": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9007199254740991
+          }
+        },
+        "required": [
+          "items",
+          "total",
+          "page",
+          "pageSize"
+        ],
+        "additionalProperties": false,
+        "description": "Lần phụ huynh báo đã chuyển khoản của cả tenant, mới trước (`createdAt`), kèm thông tin hóa đơn và học viên để hiện một dòng mà không gọi thêm",
+        "example": {
+          "items": [
+            {
+              "id": "019c0c40-0001-7b30-8c01-000000000001",
+              "invoiceId": "019c0a10-0001-7b30-8c01-000000000001",
+              "status": "pending",
+              "amount": 1400000,
+              "note": null,
+              "receiptFileId": "019c0b30-0001-7b30-8c01-000000000001",
+              "claimedBy": {
+                "id": "019b2c00-0001-7b30-8c01-000000000009",
+                "name": "Nguyễn Văn Hải"
+              },
+              "createdAt": "2027-01-05T09:12:00+07:00",
+              "resolvedAt": null,
+              "resolvedBy": null,
+              "rejectReason": null,
+              "paymentId": null,
+              "invoiceCode": "TH-25K7Q9",
+              "periodMonth": "2026-12-01",
+              "studentId": "019b2c4f-0001-7b30-8c01-000000000001",
+              "studentName": "Nguyễn Minh Anh",
+              "classNames": [
+                "Toán 8A"
+              ],
+              "remainingAmount": 1400000,
+              "dueDate": "2027-01-10"
+            }
+          ],
+          "total": 1,
+          "page": 1,
+          "pageSize": 20
+        }
+      },
+      "TenantPaymentClaim": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+          },
+          "invoiceId": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+          },
+          "status": {
+            "$ref": "#/components/schemas/PaymentClaimStatus"
+          },
+          "amount": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 100000000000,
+            "description": "VND phụ huynh khai (hoặc `remainingAmount` lúc báo)"
+          },
+          "note": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "receiptFileId": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+            "description": "Giáo viên xem ảnh bằng `GET /files/{receiptFileId}/download-url` (URL 10 phút)"
+          },
+          "claimedBy": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "format": "uuid",
+                "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+              },
+              "name": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "name"
+            ],
+            "additionalProperties": false,
+            "description": "Phụ huynh báo"
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time",
+            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+          },
+          "resolvedAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+          },
+          "resolvedBy": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "properties": {
+              "id": {
+                "type": "string",
+                "format": "uuid",
+                "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+              },
+              "name": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "name"
+            ],
+            "additionalProperties": false
+          },
+          "rejectReason": {
+            "description": "Lý do giáo viên ghi khi `rejected`; null với trạng thái khác",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "paymentId": {
+            "description": "Thanh toán sinh ra khi `confirmed`; null với trạng thái khác",
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+          },
+          "invoiceCode": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "periodMonth": {
+            "type": "string",
+            "format": "date",
+            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))$"
+          },
+          "studentId": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+          },
+          "studentName": {
+            "type": "string"
+          },
+          "classNames": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Tên các lớp có dòng trong hóa đơn (theo tên lúc lập hóa đơn), sắp theo chữ cái; rỗng khi hóa đơn chỉ có dòng không gắn lớp"
+          },
+          "remainingAmount": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 100000000000,
+            "description": "Còn nợ hiện tại của hóa đơn, cùng công thức `Invoice.remainingAmount` (0 khi hóa đơn đã hủy)"
+          },
+          "dueDate": {
+            "type": "string",
+            "format": "date",
+            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))$"
+          }
+        },
+        "required": [
+          "id",
+          "invoiceId",
+          "status",
+          "amount",
+          "note",
+          "receiptFileId",
+          "claimedBy",
+          "createdAt",
+          "resolvedAt",
+          "resolvedBy",
+          "rejectReason",
+          "paymentId",
+          "invoiceCode",
+          "periodMonth",
+          "studentId",
+          "studentName",
+          "classNames",
+          "remainingAmount",
+          "dueDate"
+        ],
+        "additionalProperties": false
       },
       "ResolvePaymentClaimRequest": {
         "oneOf": [
