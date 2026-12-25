@@ -413,6 +413,14 @@ export const ENDPOINT_COVERAGE: Record<string, CrossCoverage> = {
     file: 'payment-claims.e2e-spec.ts',
     test: 'chéo tenant / vai trò: giáo viên tenant khác 404 ở list và resolve; id lạ 404; claim không đổi',
   },
+  'GET /v1/payment-claims': {
+    file: 'teacher-billing-tab.e2e-spec.ts',
+    test: 'mới trước, kèm hóa đơn/học viên/lớp; lọc status; phân trang; tenant khác không thấy; phụ huynh 403; status lạ 422',
+  },
+  'POST /v1/invoices/{id}/reminders': {
+    file: 'teacher-billing-tab.e2e-spec.ts',
+    test: 'chéo tenant / vai trò: giáo viên tenant khác 404, id lạ 404, phụ huynh 403; RLS: tenant B không đọc/ghi manual_reminders của A',
+  },
   'POST /v1/payment-claims/{id}/resolve': {
     file: 'payment-claims.e2e-spec.ts',
     test: 'chéo tenant / vai trò: giáo viên tenant khác 404 ở list và resolve; id lạ 404; claim không đổi',

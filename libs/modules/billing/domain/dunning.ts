@@ -14,6 +14,23 @@ export interface PaymentReminderPayload {
   dueDate: string;
 }
 
+/** "Nhắc ngay" (T11): mỗi hóa đơn tối đa một lời nhắc thủ công mỗi 24 giờ (không tính nhắc tự động). */
+export const MANUAL_REMINDER_GAP_MS = 24 * 60 * 60 * 1000;
+
+/** Thời điểm sớm nhất được nhắc thủ công lần nữa; null = gửi được ngay. */
+export const manualReminderRetryAfter = (
+  lastSentAt: Date | null,
+  now: Date,
+): Date | null => {
+  if (!lastSentAt) return null;
+  const next = new Date(lastSentAt.getTime() + MANUAL_REMINDER_GAP_MS);
+  return next.getTime() > now.getTime() ? next : null;
+};
+
+/** Số ngày từ hạn `dueDate` tới `today` (cùng dạng `YYYY-MM-DD`): âm = trước hạn, 0 = đúng hạn, dương = quá hạn. */
+export const daysFromDue = (today: string, dueDate: string): number =>
+  Math.round((Date.parse(today) - Date.parse(dueDate)) / 86_400_000);
+
 /** Lịch mặc định US-7.5 AC1: ngày 9, 10, 13, 17 cho hóa đơn hạn ngày 10. */
 export const DEFAULT_OFFSETS_DAYS = [-1, 0, 3, 7];
 

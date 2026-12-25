@@ -5,6 +5,7 @@ import {
   HttpCode,
   Param,
   Post,
+  Query,
   Req,
   Res,
 } from '@nestjs/common';
@@ -39,6 +40,10 @@ import {
   type ResolvePaymentClaimResult,
   resolvePaymentClaimRequestSchema,
   resolvePaymentClaimResultSchema,
+  type TenantPaymentClaimPage,
+  tenantPaymentClaimPageSchema,
+  type TenantPaymentClaimsQuery,
+  tenantPaymentClaimsQuerySchema,
 } from './payment-claims.schemas.js';
 
 const idParam = z.uuid();
@@ -103,6 +108,26 @@ export class PaymentClaimsController {
     @Param('id', { schema: idParam }) id: string,
   ): Promise<PaymentClaimList> {
     return this.tx.run(ctx, (t) => this.claims.list(t, ctx.tenantId!, id));
+  }
+
+  @Get('payment-claims')
+  @RequiresRole('tenant_owner')
+  @ApiOperation({
+    summary:
+      'Các lần phụ huynh báo đã chuyển khoản của cả tenant (T11 "Phụ huynh báo đã chuyển")',
+    description:
+      'Mới trước (`createdAt`), phân trang offset `page`, `pageSize` (mặc định 20, tối đa 100). Lọc `status` (`pending`, `confirmed`, `rejected`); bỏ trống = mọi trạng thái. Mỗi dòng gồm các trường của `PaymentClaim` và thông tin hóa đơn (mã, kỳ, còn nợ, hạn), học viên, tên lớp để hiện danh sách mà không gọi thêm; xử lý bằng `POST /payment-claims/{id}/resolve`. Chỉ thấy lần báo của tenant đang chọn. Giá trị lọc ngoài danh sách → 422 `VALIDATION_FAILED`.',
+  })
+  @ApiOkResponse({ standardSchema: tenantPaymentClaimPageSchema })
+  @ApiErrors('VALIDATION_FAILED')
+  listTenant(
+    @Ctx() ctx: RequestContext,
+    @Query({ schema: tenantPaymentClaimsQuerySchema })
+    query: TenantPaymentClaimsQuery,
+  ): Promise<TenantPaymentClaimPage> {
+    return this.tx.run(ctx, (t) =>
+      this.claims.listTenant(t, ctx.tenantId!, query),
+    );
   }
 
   @Post('payment-claims/:id/resolve')

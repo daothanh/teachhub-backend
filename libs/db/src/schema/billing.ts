@@ -573,6 +573,12 @@ export const paymentClaims = pgTable(
       t.createdAt.desc(),
       t.id.desc(),
     ),
+    // Danh sách lần báo của cả tenant (T11 nhóm "Phụ huynh báo đã chuyển"), mới trước.
+    index('payment_claims_tenant_created_idx').on(
+      t.tenantId,
+      t.createdAt.desc(),
+      t.id.desc(),
+    ),
     index('payment_claims_claimed_by_idx').on(t.claimedBy),
     index('payment_claims_resolved_by_idx')
       .on(t.resolvedBy)
@@ -596,5 +602,40 @@ export const paymentClaims = pgTable(
         and (${t.status} = 'rejected') = (${t.rejectReason} is not null)
         and (${t.rejectReason} is null or char_length(${t.rejectReason}) between 1 and 300)`,
     ),
+  ],
+);
+
+/**
+ * Lời nhắc học phí giáo viên bấm gửi ngay ("Nhắc ngay", T11). Chỉ thêm, không sửa/xóa. Tách khỏi `dunning_jobs` vì bảng đó
+ * một mốc một dòng (`unique (invoice_id, offset_days)`, mốc -7..30) và job lập lịch coi hóa đơn có dòng là "đã lập lịch".
+ * `offset_days` = ngày so với hạn lúc gửi (để dựng chữ "quá hạn N ngày" như nhắc tự động). Giãn cách 24 giờ do service kiểm.
+ */
+export const manualReminders = pgTable(
+  'manual_reminders',
+  {
+    id: uuid().primaryKey(),
+    tenantId: uuid()
+      .notNull()
+      .references(() => tenants.id),
+    invoiceId: uuid().notNull(),
+    offsetDays: integer().notNull(),
+    sentAt: timestamp({ withTimezone: true }).notNull(),
+    createdBy: uuid()
+      .notNull()
+      .references(() => users.id),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    foreignKey({
+      name: 'manual_reminders_tenant_invoice_fk',
+      columns: [t.tenantId, t.invoiceId],
+      foreignColumns: [invoices.tenantId, invoices.id],
+    }),
+    index('manual_reminders_tenant_invoice_idx').on(
+      t.tenantId,
+      t.invoiceId,
+      t.sentAt.desc(),
+    ),
+    index('manual_reminders_created_by_idx').on(t.createdBy),
   ],
 );

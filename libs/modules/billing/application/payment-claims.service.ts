@@ -1,11 +1,13 @@
 import { Injectable } from '@nestjs/common';
-import { and, desc, eq, sql } from 'drizzle-orm';
-import { AppException } from '@teachhub/core';
+import { and, count, desc, eq, sql } from 'drizzle-orm';
+import { AppException, paginated, toLimitOffset } from '@teachhub/core';
 import {
+  billingPeriods,
   files,
   invoices,
   paymentClaims,
   recordOutboxEvent,
+  students,
   tenants,
   type Tx,
   users,
@@ -18,13 +20,15 @@ import {
   PAYMENT_CLAIM_REJECTED,
   type PaymentClaimEventPayload,
 } from '../domain/payment-claim.js';
-import { statusAfter } from '../domain/payment.js';
+import { remainingOf, statusAfter } from '../domain/payment.js';
 import type {
   CreatePaymentClaimRequest,
   PaymentClaim,
   PaymentClaimList,
   ResolvePaymentClaimRequest,
   ResolvePaymentClaimResult,
+  TenantPaymentClaimPage,
+  TenantPaymentClaimsQuery,
 } from '../http/payment-claims.schemas.js';
 import type { Actor } from './billing.service.js';
 import { DunningService } from './dunning.service.js';
@@ -155,6 +159,84 @@ export class PaymentClaimsService {
       .orderBy(desc(paymentClaims.createdAt), desc(paymentClaims.id));
     const tz = await this.timezone(tx, tenantId);
     return { items: rows.map((r) => toClaim(r, tz)) };
+  }
+
+  /** Lần báo của cả tenant (T11), mới trước, kèm hóa đơn/học viên/lớp để hiện một dòng. */
+  async listTenant(
+    tx: Tx,
+    tenantId: string,
+    q: TenantPaymentClaimsQuery,
+  ): Promise<TenantPaymentClaimPage> {
+    const where = and(
+      eq(paymentClaims.tenantId, tenantId),
+      q.status ? eq(paymentClaims.status, q.status) : undefined,
+    );
+    const { limit, offset } = toLimitOffset(q);
+    const rows = await tx
+      .select({
+        c: paymentClaims,
+        code: invoices.code,
+        invoiceStatus: invoices.status,
+        totalAmount: invoices.totalAmount,
+        paidAmount: invoices.paidAmount,
+        carriedAmount: invoices.carriedAmount,
+        studentId: invoices.studentId,
+        periodMonth: billingPeriods.periodMonth,
+        dueDate: billingPeriods.dueDate,
+        studentName: students.fullName,
+        classNames: sql<string[]>`array(
+          select distinct l.class_name from invoice_lines l
+           where l.tenant_id = ${invoices.tenantId} and l.invoice_id = ${invoices.id} and l.class_name is not null
+           order by l.class_name)`,
+      })
+      .from(paymentClaims)
+      .innerJoin(
+        invoices,
+        and(
+          eq(invoices.tenantId, paymentClaims.tenantId),
+          eq(invoices.id, paymentClaims.invoiceId),
+        ),
+      )
+      .innerJoin(
+        billingPeriods,
+        and(
+          eq(billingPeriods.tenantId, invoices.tenantId),
+          eq(billingPeriods.id, invoices.periodId),
+        ),
+      )
+      .innerJoin(
+        students,
+        and(
+          eq(students.tenantId, invoices.tenantId),
+          eq(students.id, invoices.studentId),
+        ),
+      )
+      .where(where)
+      .orderBy(desc(paymentClaims.createdAt), desc(paymentClaims.id))
+      .limit(limit)
+      .offset(offset);
+    const [total] = await tx
+      .select({ n: count() })
+      .from(paymentClaims)
+      .where(where);
+    const tz = await this.timezone(tx, tenantId);
+    return paginated(
+      rows.map((r) => ({
+        ...toClaim(r.c, tz),
+        invoiceCode: r.code,
+        periodMonth: r.periodMonth,
+        studentId: r.studentId,
+        studentName: r.studentName,
+        classNames: r.classNames,
+        remainingAmount:
+          r.invoiceStatus === 'void'
+            ? 0
+            : remainingOf(r.totalAmount, r.paidAmount, r.carriedAmount),
+        dueDate: r.dueDate,
+      })),
+      total?.n ?? 0,
+      q,
+    );
   }
 
   async resolve(

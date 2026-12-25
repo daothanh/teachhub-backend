@@ -7,7 +7,10 @@ import {
 } from '@teachhub/core';
 import { invoiceStatusSchema } from './billing.schemas.js';
 import { paymentSchema } from './payments.schemas.js';
-import { dunningStepStatusSchema } from './dunning.schemas.js';
+import {
+  dunningStepStatusSchema,
+  reminderKindSchema,
+} from './dunning.schemas.js';
 
 // Hợp đồng Sprint 6 "Thu tiền" (S5-FL-09): công nợ và tuổi nợ (T11, US-8.3, P1). Thân hàm ở S6-BE-05.
 
@@ -141,6 +144,7 @@ export const receivableReminderSchema = z
     scheduledFor: z.iso.datetime({ offset: true }),
     status: dunningStepStatusSchema,
     sentAt: z.iso.datetime({ offset: true }).nullable(),
+    kind: reminderKindSchema,
   })
   .meta({ id: 'ReceivableReminder' });
 
