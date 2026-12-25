@@ -162,8 +162,8 @@ export class DunningController {
     summary: 'Nhắc ngay: gửi lời nhắc học phí cho phụ huynh (T11 "Nhắc ngay")',
     description:
       'Gửi một lời nhắc bây giờ, cùng nội dung và kênh với nhắc tự động (US-7.5 AC4: "DayHoc nhắc…" kèm số còn nợ, hạn, nút mở hóa đơn; thông báo trong app + push cho phụ huynh đã có tài khoản, email nếu có), gửi bất đồng bộ qua outbox `payment_reminder`. ' +
-      'Vẫn gửi khi tenant hoặc học viên đã tắt nhắc nợ tự động (`PUT /tenant/settings/dunning`, `PUT /enrollments/{id}/dunning`): đây là thao tác chủ động của giáo viên. Cài đặt thông báo theo lớp (loại `dunning` tắt ở mọi lớp của hóa đơn, US-6.2) và giờ yên lặng vẫn áp như nhắc tự động. Không đổi lịch nhắc tự động. ' +
-      'Chỉ hóa đơn `issued`/`partially_paid` còn nợ; nháp, đã hủy, đã thu đủ, đã chuyển hết nợ sang kỳ sau hoặc đang chờ xác nhận chuyển khoản (`pending_confirmation`) → 409 `INVOICE_NOT_REMINDABLE` (`details.status`). ' +
+      'Vẫn gửi khi tenant hoặc học viên đã tắt nhắc nợ tự động (`PUT /tenant/settings/dunning`, `PUT /enrollments/{id}/dunning`): đây là thao tác chủ động của giáo viên. Giờ yên lặng (US-6.5) áp như nhắc tự động: gửi trong khung thì tin được hoãn tới hết khung. Không đổi lịch nhắc tự động. ' +
+      'Không gửi được → 409 `INVOICE_NOT_REMINDABLE`, không ghi gì và không tính giãn cách 24 giờ; `details.reason`: `status` = hóa đơn không phải `issued`/`partially_paid` (nháp, đã hủy, đã thu đủ, chờ xác nhận chuyển khoản; `details.status` là trạng thái hiện tại), `settled` = còn nợ 0 (vd. đã chuyển hết nợ sang kỳ sau), `student_left` = học viên đã nghỉ, `class_dunning_disabled` = mọi lớp của hóa đơn đã tắt loại thông báo nhắc nợ (US-6.2), `no_parent_account` = chưa phụ huynh nào có tài khoản để nhận. ' +
       'Mỗi hóa đơn tối đa một lời nhắc thủ công mỗi 24 giờ (không tính nhắc tự động) → 409 `REMINDER_TOO_SOON`, `details.retryAfter` = thời điểm được nhắc lại (giờ tenant). ' +
       'Hóa đơn của tenant khác hoặc không tồn tại → 404. Gọi lại cùng `Idempotency-Key` trả đúng kết quả cũ, không gửi thêm. Giới hạn 20 lần/phút/user (429 `RATE_LIMITED`).',
   })

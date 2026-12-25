@@ -18,6 +18,7 @@ import {
   invoices,
   manualReminders,
   recordOutboxEvent,
+  students,
   tenants,
   type Tx,
   writeAudit,
@@ -48,6 +49,7 @@ import {
 } from '../domain/dunning.js';
 import { addDays } from '../domain/billing-period.js';
 import { remainingOf } from '../domain/payment.js';
+import { invoiceClassSettings } from './invoice-classes.js';
 import type { Actor } from './billing.service.js';
 
 const DEFAULT_TZ = 'Asia/Ho_Chi_Minh';
@@ -452,6 +454,8 @@ export class DunningService {
    * "Nhắc ngay" (T11): gửi một lời nhắc cho phụ huynh bây giờ, cùng nội dung và kênh với nhắc tự động (outbox `payment_reminder`).
    * Không phụ thuộc công tắc nhắc tự động của tenant/học viên (đây là thao tác chủ động của giáo viên). Khóa hóa đơn để hai yêu
    * cầu song song không cùng lọt giãn cách 24 giờ. Chỉ hóa đơn `issued`/`partially_paid` còn nợ thật.
+   * Không ai nhận được (học viên đã nghỉ, mọi lớp tắt loại `dunning`, không phụ huynh nào có tài khoản) → từ chối kèm lý do, không
+   * ghi gì; cùng điều kiện với `PaymentReminderNotifier` (sửa một bên thì sửa cả bên kia).
    */
   async sendManual(
     tx: Tx,
@@ -482,7 +486,44 @@ export class DunningService {
       .for('update', { of: invoices });
     if (!inv) throw new AppException('NOT_FOUND');
     if (!isDunnable(inv))
-      throw new AppException('INVOICE_NOT_REMINDABLE', { status: inv.status });
+      throw new AppException('INVOICE_NOT_REMINDABLE', {
+        reason:
+          inv.status === 'issued' || inv.status === 'partially_paid'
+            ? 'settled'
+            : 'status',
+        status: inv.status,
+      });
+    const block = (reason: string) =>
+      new AppException('INVOICE_NOT_REMINDABLE', {
+        reason,
+        status: inv.status,
+      });
+    const [st] = await tx
+      .select({ status: students.status })
+      .from(students)
+      .where(
+        and(eq(students.tenantId, tenantId), eq(students.id, inv.studentId)),
+      );
+    if (!st || st.status === 'left') throw block('student_left');
+    const classes = await invoiceClassSettings(
+      tx,
+      tenantId,
+      invoiceId,
+      inv.studentId,
+    );
+    if (
+      classes.length &&
+      classes.every(
+        (c) => (c as Record<string, unknown> | null)?.dunning === false,
+      )
+    )
+      throw block('class_dunning_disabled');
+    const [aud] = (
+      await tx.execute<{ recipients: number; with_email: number }>(
+        sql`select * from app_private.payment_reminder_recipients(${inv.studentId}::uuid)`,
+      )
+    ).rows;
+    if (!aud?.recipients) throw block('no_parent_account');
     const { tz } = await this.tenant(tx, tenantId);
     const now = new Date();
     const [last] = await tx
@@ -531,7 +572,9 @@ export class DunningService {
       invoiceCode: inv.code,
       offsetDays: row.offsetDays,
       sentAt: formatInZone(now, tz),
-      channels: ['in_app', 'push', 'email'],
+      channels: aud.with_email
+        ? ['in_app', 'push', 'email']
+        : ['in_app', 'push'],
     };
   }
 

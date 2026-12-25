@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { drizzle } from 'drizzle-orm/node-postgres';
 import pg from 'pg';
 import { daysFromDue } from '../libs/modules/billing/domain/dunning.js';
 import { localDate } from '../libs/modules/schedule/domain/zoned-time.js';
@@ -372,7 +373,7 @@ describe('tab Học phí giáo viên: GET /payment-claims, POST /invoices/{id}/r
         expect(r.statusCode, id).toBe(409);
         expect(r.json()).toMatchObject({
           code: 'INVOICE_NOT_REMINDABLE',
-          details: { status },
+          details: { reason: 'status', status },
         });
         expect(await manualRows(id)).toHaveLength(0);
         expect(await outbox(id)).toHaveLength(0);
@@ -434,6 +435,151 @@ describe('tab Học phí giáo viên: GET /payment-claims, POST /invoices/{id}/r
           inv,
         ]),
       ).rejects.toThrow(/permission denied/);
+    });
+
+    it('không ai nhận được → 409 INVOICE_NOT_REMINDABLE kèm reason, không ghi lời nhắc/outbox, không khóa 24 giờ', async () => {
+      const expectBlocked = async (invoiceId: string, reason: string) => {
+        const r = await remind(A, invoiceId);
+        expect(r.statusCode, r.body).toBe(409);
+        expect(r.json()).toMatchObject({
+          code: 'INVOICE_NOT_REMINDABLE',
+          details: { reason },
+        });
+        expect(await manualRows(invoiceId)).toHaveLength(0);
+        expect(await outbox(invoiceId)).toHaveLength(0);
+      };
+
+      // settled: còn nợ 0 dù trạng thái vẫn `issued`.
+      await expectBlocked(await f.invoice(c1, { total: 0 }), 'settled');
+
+      // student_left: học viên đã nghỉ.
+      const leaver = await f.child(A, P1, 'Đỗ Hà');
+      const leftInv = await f.invoice(leaver);
+      await q(`update students set status = 'left' where id = $1`, [
+        leaver.studentId,
+      ]);
+      await expectBlocked(leftInv, 'student_left');
+
+      // no_parent_account: người giám hộ chưa có tài khoản.
+      const orphan = randomUUID();
+      await q(
+        `insert into students (id, tenant_id, full_name) values ($1, $2, 'Vũ An')`,
+        [orphan, A.tenantId],
+      );
+      await q(
+        `insert into guardians (id, tenant_id, student_id, full_name, relation, phone) values ($1, $2, $3, 'Vũ B', 'father', '0912345678')`,
+        [randomUUID(), A.tenantId, orphan],
+      );
+      const orphanInv = await f.invoice({ studentId: orphan, who: A });
+      await expectBlocked(orphanInv, 'no_parent_account');
+
+      // class_dunning_disabled: mọi lớp của hóa đơn tắt loại `dunning`; bật lại một lớp thì gửi được (không bị khóa 24 giờ).
+      const kid = await f.child(A, P2, 'Ngô Khang');
+      const classIds = [randomUUID(), randomUUID()];
+      for (const [i, id] of classIds.entries()) {
+        await q(
+          `insert into classes (id, tenant_id, branch_id, name, subject, grade, mode, start_date, fee_type, fee_amount, notification_settings)
+           values ($1, $2, $3, $4, 'Toán', 9, 'online', '2026-11-01', 'monthly', 100000, '{"dunning": false}'::jsonb)`,
+          [id, A.tenantId, A.branchId, `Lớp tắt ${i}`],
+        );
+        await q(
+          `insert into enrollments (id, tenant_id, class_id, student_id, joined_on) values ($1, $2, $3, $4, '2026-11-01')`,
+          [randomUUID(), A.tenantId, id, kid.studentId],
+        );
+      }
+      const classInv = await f.invoice(kid, { status: 'draft' });
+      await q(
+        `insert into invoice_lines (id, tenant_id, invoice_id, position, kind, description, amount, class_name)
+         values ($1, $3, $4, 1, 'monthly', 'Học phí', 600000, 'Lớp tắt 0'), ($2, $3, $4, 2, 'monthly', 'Học phí', 600000, 'Lớp tắt 1')`,
+        [randomUUID(), randomUUID(), A.tenantId, classInv],
+      );
+      await q(
+        `update invoices set status = 'issued', code = 'TH-TAB002', transfer_note = 'TH TAB002', qr_payload = '000201-TH-TAB002',
+           payout = '{"bankBin":"970436","bankName":"Vietcombank","accountNo":"0011001234567","accountName":"NGUYEN VAN A"}'::jsonb,
+           issued_at = now() where id = $1`,
+        [classInv],
+      );
+      await expectBlocked(classInv, 'class_dunning_disabled');
+      await q(
+        `update classes set notification_settings = '{"dunning": true}'::jsonb where id = $1`,
+        [classIds[1]],
+      );
+      const ok = await remind(A, classInv);
+      expect(ok.statusCode, ok.body).toBe(201);
+    });
+
+    it('channels theo người nhận thật: không ai có email → chỉ in_app + push', async () => {
+      const kid = await f.child(A, P1, 'Lý Mai');
+      await q(`update guardians set email = null where student_id = $1`, [
+        kid.studentId,
+      ]);
+      await q(`update users set email = null where id = $1`, [P1.userId]);
+      try {
+        const r = await remind(A, await f.invoice(kid));
+        expect(r.statusCode, r.body).toBe(201);
+        expect((r.json() as Reminder).channels).toEqual(['in_app', 'push']);
+      } finally {
+        await q(`update users set email = $2 where id = $1`, [
+          P1.userId,
+          `${P1.userId}@example.com`,
+        ]);
+      }
+    });
+
+    it('đồng thời: hai yêu cầu khác Idempotency-Key cùng lúc → một 201, một 409 REMINDER_TOO_SOON', async () => {
+      const inv = await f.invoice(c2);
+      const codes = (await Promise.all([remind(A, inv), remind(A, inv)])).map(
+        (r) => r.statusCode,
+      );
+      expect(codes.sort((a, b) => a - b)).toEqual([201, 409]);
+      expect(await manualRows(inv)).toHaveLength(1);
+      expect(await outbox(inv)).toHaveLength(1);
+    });
+
+    it('consumer: payload outbox của lời nhắc thủ công qua PaymentReminderNotifier.handle tạo thông báo cho phụ huynh', async () => {
+      const { PaymentReminderNotifier } =
+        await import('../libs/modules/notifications/application/payment-reminder-notifier.service.js');
+      const { AbsenceNotifier } =
+        await import('../libs/modules/notifications/application/absence-notifier.service.js');
+      const schema = await import('../libs/db/src/schema/index.js');
+      const { TxService } = await import('../libs/db/src/tx.service.js');
+      const tx = () =>
+        new TxService(drizzle(t.worker, { schema, casing: 'snake_case' }));
+      const notifier = new PaymentReminderNotifier(
+        tx(),
+        new AbsenceNotifier(tx(), {
+          enabled: true,
+          send: (ms: unknown[]) =>
+            Promise.resolve(
+              ms.map(() => ({ ok: true as const, messageId: 'm' })),
+            ),
+        } as never),
+        { send: () => Promise.resolve() } as never,
+      );
+      const inv = await f.invoice(c1, { total: 700_000 });
+      const r = await remind(A, inv);
+      expect(r.statusCode, r.body).toBe(201);
+      const [ev] = await outbox(inv);
+      await notifier.handle({
+        eventId: ev.id,
+        tenantId: A.tenantId,
+        payload: ev.payload,
+      });
+      const notes = await q(
+        `select type, payload from notifications where recipient_user_id = $1 and payload->>'invoiceId' = $2`,
+        [P1.userId, inv],
+      );
+      expect(notes).toHaveLength(1);
+      expect(notes[0]).toMatchObject({
+        type: 'payment_reminder',
+        payload: {
+          invoiceId: inv,
+          studentId: c1.studentId,
+          studentName: 'Lê Gia Bảo',
+          offsetDays: (r.json() as Reminder).offsetDays,
+          remainingAmount: 700_000,
+        },
+      });
     });
   });
 });

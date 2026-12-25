@@ -118,7 +118,7 @@ export const dunningStepStatusSchema = z
 export const reminderKindSchema = z.enum(['auto', 'manual']).meta({
   id: 'ReminderKind',
   description:
-    '`auto` = mốc nhắc tự động theo lịch tenant; `manual` = giáo viên bấm "Nhắc ngay" (`POST /invoices/{id}/reminders`): luôn `status = sent`, `scheduledFor` = `sentAt`, `offsetDays` = ngày so với hạn lúc gửi. Client coi giá trị lạ như `auto`',
+    '`auto` = mốc nhắc tự động theo lịch tenant; `manual` = giáo viên bấm "Nhắc ngay" (`POST /invoices/{id}/reminders`): luôn `status = sent`, `scheduledFor` = `sentAt`, `offsetDays` = ngày so với hạn lúc gửi. Client PHẢI coi `kind` thiếu hoặc giá trị lạ như `auto` (pod api bản cũ trong lúc triển khai cuốn chiếu chưa trả trường này)',
 });
 
 export const dunningStepSchema = z
@@ -196,7 +196,7 @@ export const manualReminderSchema = z
     sentAt: z.iso.datetime({ offset: true }),
     channels: z.array(reminderChannelSchema).meta({
       description:
-        'Kênh gửi, giống nhắc tự động: thông báo trong app + push cho phụ huynh đã có tài khoản, kèm email nếu có. Gửi bất đồng bộ qua outbox: 201 nghĩa là đã ghi nhận và xếp hàng, không bảo đảm phụ huynh đã nhận',
+        'Kênh sẽ dùng, giống nhắc tự động: `in_app` + `push` (tới thiết bị phụ huynh đã đăng ký) cho phụ huynh có tài khoản, thêm `email` khi ít nhất một người trong số đó có email. Gửi bất đồng bộ qua outbox: 201 nghĩa là đã ghi nhận và xếp hàng, không bảo đảm phụ huynh đã nhận. Trong giờ yên lặng của tenant (US-6.5) tin được hoãn tới hết khung như nhắc tự động',
     }),
   })
   .meta({
