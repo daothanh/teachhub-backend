@@ -115,6 +115,10 @@ export const billingPeriodSchema = z
         'Hóa đơn đã phát hành và chưa hủy (mọi trạng thái sau `draft`, trừ `void`)',
     }),
     voidCount: z.int().min(0),
+    replacementDraftCount: z.int().min(0).meta({
+      description:
+        'Số bản nháp thay thế hóa đơn đã hủy (`replacesInvoiceId` khác null) chưa gửi mà còn chốt được: tổng các dòng ngoài `carry_over` khác 0, kể cả khi tổng hóa đơn 0 đ do số dư trả thừa trả đủ. Tính theo số liệu hiện tại, không phụ thuộc `status` của kỳ. Client coi thiếu là 0',
+    }),
     draftTotalAmount: vndSchema('Tổng tiền các bản nháp'),
     issuedTotalAmount: vndSchema(
       'Tổng tiền các hóa đơn đã phát hành, chưa hủy',
@@ -131,6 +135,7 @@ export const billingPeriodSchema = z
       draftCount: 18,
       issuedCount: 0,
       voidCount: 0,
+      replacementDraftCount: 0,
       draftTotalAmount: 21600000,
       issuedTotalAmount: 0,
     },
@@ -272,6 +277,10 @@ export const invoiceSummarySchema = z
       description:
         'Học viên có mức riêng ("Giá riêng") ở ít nhất một lớp trong kỳ',
     }),
+    replacesInvoiceId: z.uuid().nullable().meta({
+      description:
+        'Hóa đơn đã hủy mà hóa đơn này thay thế; null nếu không phải hóa đơn thay thế',
+    }),
   })
   .meta({
     id: 'InvoiceSummary',
@@ -283,6 +292,7 @@ export const invoiceSummarySchema = z
       studentName: 'Nguyễn Minh Anh',
       totalAmount: 1200000,
       hasOverride: false,
+      replacesInvoiceId: null,
     },
   });
 
@@ -558,7 +568,7 @@ export const voidInvoiceRequestSchema = z
       .meta({ description: 'Bắt buộc (US-7.3 AC4); ghi nhật ký kiểm toán' }),
     createReplacementDraft: z.boolean().default(false).meta({
       description:
-        'Chưa hỗ trợ ở MVP: gửi `true` → 422 `VALIDATION_FAILED` (hóa đơn không bị hủy). Muốn hóa đơn thay thế: hủy hóa đơn rồi tạo lại bản nháp và chốt như bình thường (Plan §2.6)',
+        '`true`: trong cùng giao dịch tạo bản nháp thay thế cho cùng kỳ, tính lại theo điểm danh, ghi danh và học phí hiện tại (không chép giảm trừ, phụ thu của hóa đơn cũ; sửa điểm danh sau đó không đổi dòng buổi của bản nháp). Chỉ khi đó là kỳ mới nhất của tenant. Không tạo được thì 409 và hóa đơn không bị hủy. `false`: chỉ hủy',
     }),
   })
   .meta({
@@ -572,7 +582,7 @@ export const voidInvoiceResultSchema = z
     invoice: invoiceSchema,
     replacementInvoiceId: z.uuid().nullable().meta({
       description:
-        'Luôn null ở MVP (chưa có hóa đơn thay thế); giữ trường để thêm sau mà không đổi hợp đồng',
+        'Hóa đơn thay thế (bản nháp vừa tạo, hoặc bản đã tạo ở lần hủy trước khi gọi lại); null khi chỉ hủy',
     }),
   })
   .meta({ id: 'VoidInvoiceResult' });

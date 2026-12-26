@@ -210,8 +210,10 @@ export class BillingController {
   @ApiOperation({
     summary: 'Hủy hóa đơn đã phát hành, có lý do (US-7.3 AC4)',
     description:
-      'Chỉ hóa đơn `issued`: hóa đơn chưa phát hành (`draft`) → 409 `CONFLICT_STALE`; hóa đơn đã có thanh toán (Sprint 6) cũng 409, phải hủy thanh toán trước; hóa đơn đã chuyển nợ sang kỳ sau hoặc đang mang dòng `carry_over` cũng 409 (chưa hỗ trợ trả khoản chuyển kỳ về). Hóa đơn đã `void` gọi lại vẫn 200, trả bản hiện tại, `replacementInvoiceId = null`. ' +
-      'Mã QR của hóa đơn đã hủy không còn hiển thị cho phụ huynh (`payout` và `qrPayload` null phía phụ huynh). `createReplacementDraft = true` chưa hỗ trợ ở MVP → 422 `VALIDATION_FAILED`, `replacementInvoiceId` luôn null; hóa đơn thay thế = tạo lại bản nháp rồi chốt. Phản hồi có `payout` nên lưu mã hóa, phát lại tối đa 10 phút. Giới hạn 20 lần/phút/user (429 `RATE_LIMITED`).',
+      'Chỉ hóa đơn `issued`. `createReplacementDraft = true` tạo kèm bản nháp thay thế cho cùng kỳ trong cùng giao dịch, trả id ở `replacementInvoiceId`; kỳ đang `closed` về `drafting` nếu bản nháp gửi được. ' +
+      'Không hủy được → 409 `CONFLICT_STALE` kèm `details.reason`, hóa đơn giữ nguyên: `not_issued` (chưa phát hành, đã có thanh toán, đang chờ xác nhận chuyển khoản), `carry_over` (mang nợ kỳ trước hoặc đã chuyển nợ sang kỳ sau). Chỉ khi `createReplacementDraft = true`: `already_void` (đã hủy trước đó mà không có hóa đơn thay thế), `newer_period` (tenant đã có kỳ sau), `nothing_to_bill` (tính lại không còn khoản nào), `over_limit` (tổng mới vượt giới hạn). Client gặp `reason` thiếu hoặc lạ thì dùng câu chung. ' +
+      'Hóa đơn đã `void` gọi lại vẫn 200, trả bản hiện tại và id hóa đơn thay thế nếu có (trừ `already_void`). ' +
+      'Mã QR của hóa đơn đã hủy không còn hiển thị cho phụ huynh (`payout` và `qrPayload` null phía phụ huynh). Phản hồi có `payout` nên lưu mã hóa, phát lại tối đa 10 phút. Giới hạn 20 lần/phút/user (429 `RATE_LIMITED`).',
   })
   @ApiOkResponse({ standardSchema: voidInvoiceResultSchema })
   @ApiIdempotencyKey()

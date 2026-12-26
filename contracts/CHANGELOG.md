@@ -2,6 +2,13 @@
 
 `contracts/openapi.json` sinh từ schema zod bằng `pnpm openapi:gen`; file này ghi endpoint thêm mới theo sprint. Chỉ thêm, không đổi endpoint cũ (CI chặn bằng `oasdiff`).
 
+## Hủy hóa đơn kèm bản nháp thay thế (issue #239, US-7.3 AC4; chỉ thêm, không có thay đổi phá vỡ)
+
+- `POST /invoices/{id}/void` với `createReplacementDraft = true` (trước đây 422) hủy hóa đơn và tạo bản nháp thay thế cho cùng kỳ trong một giao dịch: tính lại theo điểm danh, ghi danh, học phí hiện tại; không chép giảm trừ, phụ thu; chỉ khi đó là kỳ mới nhất của tenant. Phản hồi trả id ở `replacementInvoiceId`; gọi lại trên hóa đơn đã hủy cũng trả id này (có hay không cờ). Không cờ: chỉ hủy như trước.
+- 409 `CONFLICT_STALE` của endpoint này thêm `details.reason`: `not_issued` | `carry_over` (có hay không cờ), `already_void` | `newer_period` | `nothing_to_bill` | `over_limit` (chỉ khi có cờ). Bị từ chối thì hóa đơn giữ nguyên. `reason` thiếu (vd. phát lại khóa quá 10 phút) hoặc lạ: client dùng câu chung.
+- `InvoiceSummary` thêm `replacesInvoiceId` (null nếu không phải hóa đơn thay thế); `BillingPeriod` và `BillingPeriodDetail` thêm `replacementDraftCount` (bản nháp thay thế chưa gửi mà còn chốt được: tổng các dòng ngoài `carry_over` khác 0, kể cả hóa đơn 0 đ do số dư trả đủ; tính theo số liệu hiện tại). Client coi thiếu là null/0.
+- App mới gặp server cũ vẫn nhận 422 và hóa đơn chưa bị hủy: deploy backend trước. Không migration.
+
 ## Tab Học phí của giáo viên: danh sách báo chuyển khoản + "Nhắc ngay" (T11; chỉ thêm, không có thay đổi phá vỡ)
 
 - `GET /payment-claims?status=&page=&pageSize=` (chỉ `tenant_owner`): mọi lần phụ huynh báo đã chuyển khoản của tenant, mới trước, phân trang offset `{ items, total, page, pageSize }` (mặc định 20, tối đa 100). `status` (`pending`|`confirmed`|`rejected`) tùy chọn. Mỗi dòng `TenantPaymentClaim` = các trường `PaymentClaim` + `invoiceCode`, `periodMonth`, `studentId`, `studentName`, `classNames[]`, `remainingAmount`, `dueDate`.
@@ -89,7 +96,7 @@ Thân hàm trả 501 `NOT_IMPLEMENTED` tới khi làm task backend tương ứng
 | `POST /v1/billing-periods/{id}/issue`, `POST /v1/invoices/{id}/void` | S5-BE-07 |
 | `GET /v1/family/invoices`, `GET /v1/family/invoices/{id}` (chi tiết cho phụ huynh, bổ sung ngoài Spec §5.4) | S5-BE-08 |
 
-Làm rõ hợp đồng (S5-BE-07, chỉ đổi mô tả/example, không đổi kiểu): `POST /invoices/{id}/void` chưa hỗ trợ hóa đơn thay thế ở MVP. `createReplacementDraft = true` → 422 `VALIDATION_FAILED` (không hủy), `replacementInvoiceId` luôn null; hóa đơn thay thế = hủy rồi tạo lại bản nháp và chốt.
+Làm rõ hợp đồng (S5-BE-07, chỉ đổi mô tả/example, không đổi kiểu): `POST /invoices/{id}/void` chưa hỗ trợ hóa đơn thay thế ở MVP. `createReplacementDraft = true` → 422 `VALIDATION_FAILED` (không hủy), `replacementInvoiceId` luôn null; hóa đơn thay thế = hủy rồi tạo lại bản nháp và chốt. *(Đã thay: xem mục "Hủy hóa đơn kèm bản nháp thay thế", issue #239.)*
 
 Thay đổi trên endpoint cũ (chỉ thêm trường, `oasdiff breaking` sạch):
 
@@ -130,7 +137,7 @@ Phát hành và hủy:
 
 - `issue` nhận `{ invoiceIds }` (`null` là tất cả, đúng ví dụ Spec §5.4) và trả `issuedCount`, `skipped` (`ZERO_AMOUNT`, `NOT_DRAFT`), `totalAmount`, `invoices` (mã, `transferNote`, `qrPayload`, hạn). Trả 200, không phải 201. Thiếu tài khoản nhận tiền → 422 `PAYOUT_ACCOUNT_MISSING` và không phát hành hóa đơn nào. `Idempotency-Key` bắt buộc; sự kiện outbox `invoice_issued` sinh thông báo và email.
 - Mã hóa đơn `TH-xxxxxx` (6 ký tự Crockford, theo ví dụ `TH-25K7Q9` của Spec §4.3); nội dung chuyển khoản `TH xxxxxx` (thay gạch bằng khoảng trắng), `[A-Z0-9 ]`, ≤ 25 ký tự. Kế hoạch ghi "`TH <mã>`": lấy `<mã>` là phần sau `TH-`.
-- `void` nhận `reason` bắt buộc và `createReplacementDraft` (mặc định false; **chờ TL xác nhận**). Spec §5.4 ghi "tùy chọn phát hành hóa đơn thay thế" còn Plan §2.6 ghi Sprint 5 chỉ hủy, thay thế là "tạo lại bản nháp rồi chốt"; không có endpoint nào tạo lại bản nháp, nên cờ này tạo bản nháp thay thế (`replacesInvoiceId`, và hóa đơn hủy có `replacementInvoiceId`) trong cùng giao dịch; kỳ chuyển lại `drafting` nếu đang `closed`. Bỏ cờ nếu TL muốn đúng Plan và chấp nhận thiếu đường tạo lại. Chỉ hủy `issued`; hủy lại hóa đơn đã `void` trả 200; `draft` hoặc hóa đơn đã có thanh toán → 409 `CONFLICT_STALE`.
+- `void` nhận `reason` bắt buộc và `createReplacementDraft` (mặc định false; **chờ TL xác nhận**). Spec §5.4 ghi "tùy chọn phát hành hóa đơn thay thế" còn Plan §2.6 ghi Sprint 5 chỉ hủy, thay thế là "tạo lại bản nháp rồi chốt"; không có endpoint nào tạo lại bản nháp, nên cờ này tạo bản nháp thay thế (`replacesInvoiceId`, và hóa đơn hủy có `replacementInvoiceId`) trong cùng giao dịch; kỳ chuyển lại `drafting` nếu đang `closed`. Bỏ cờ nếu TL muốn đúng Plan và chấp nhận thiếu đường tạo lại. Chỉ hủy `issued`; hủy lại hóa đơn đã `void` trả 200; `draft` hoặc hóa đơn đã có thanh toán → 409 `CONFLICT_STALE`. *(Đã thay: xem mục "Hủy hóa đơn kèm bản nháp thay thế", issue #239.)*
 - `qrPayload` do `buildVietQrPayload` (spike #63, S2-BE-VQR) sinh; hàm này chưa có trong repo.
 
 Phụ huynh (`/family/invoices`):

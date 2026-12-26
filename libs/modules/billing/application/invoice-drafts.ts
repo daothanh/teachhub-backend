@@ -147,10 +147,6 @@ export async function computeDrafts(
   );
   const classById = new Map(classRows.map((c) => [c.id, c]));
   if (!classRows.length) return { drafts, classById };
-  const classIds = classRows.map((c) => c.id);
-  const courseIds = classRows
-    .filter((c) => c.feeType === 'course')
-    .map((c) => c.id);
 
   const enrollmentRows = await t
     .select({
@@ -172,7 +168,10 @@ export async function computeDrafts(
     .where(
       and(
         eq(enrollments.tenantId, tenantId),
-        inArray(enrollments.classId, classIds),
+        inArray(
+          enrollments.classId,
+          classRows.map((c) => c.id),
+        ),
         studentId ? eq(enrollments.studentId, studentId) : undefined,
         lte(enrollments.joinedOn, period.periodEnd),
         or(
@@ -182,6 +181,15 @@ export async function computeDrafts(
       ),
     );
   if (!enrollmentRows.length) return { drafts, classById };
+
+  // Tính cho một học viên (đang giữ khóa của tenant) thì chỉ đọc buổi và lịch của lớp học viên đó học; `classById` vẫn đủ lớp.
+  const enrolled = new Set(enrollmentRows.map((r) => r.classId));
+  const billed = studentId
+    ? classRows.filter((c) => enrolled.has(c.id))
+    : classRows;
+  const classIds = billed.map((c) => c.id);
+  const courses = billed.filter((c) => c.feeType === 'course');
+  const courseIds = courses.map((c) => c.id);
 
   // Lịch sử đổi trạng thái để xét học viên theo kỳ (D4): ngày đổi theo giờ tenant, cũ → mới.
   const history = new Map<string, StatusChange[]>();
@@ -278,13 +286,7 @@ export async function computeDrafts(
   }
 
   // Trọn khóa: tổng buổi theo cấu hình lớp (quy tắc lặp trong [ngày bắt đầu, ngày kết thúc]); lớp thiếu cấu hình dùng shortcut đếm buổi.
-  const courseDates = await loadCourseDates(
-    t,
-    tenantId,
-    tz,
-    classRows.filter((c) => c.feeType === 'course'),
-    warn,
-  );
+  const courseDates = await loadCourseDates(t, tenantId, tz, courses, warn);
 
   // Gộp mọi lớp của một học viên thành một hóa đơn (lớp theo tên cho thứ tự dòng ổn định).
   const ordered = [...enrollmentRows].sort(
