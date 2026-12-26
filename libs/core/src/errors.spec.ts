@@ -190,7 +190,14 @@ describe('validateEnv', () => {
     expect(base('https://app-dev.example.com/i/')).toBe(
       'https://app-dev.example.com/i/',
     );
-    expect(() => base('dayhoc')).toThrow(/INVITE_BASE_URL/);
+    for (const bad of [
+      'dayhoc',
+      'https://dayhoc.app/i?x=1',
+      'https://dayhoc.app/i/?',
+      'https://dayhoc.app/i#',
+      'https://dayhoc.app/i/#t=',
+    ])
+      expect(() => base(bad), bad).toThrow(/INVITE_BASE_URL/);
   });
 
   describe('timeout CSDL', () => {
