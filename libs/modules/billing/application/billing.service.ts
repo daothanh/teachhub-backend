@@ -474,8 +474,8 @@ export class BillingService {
           transferNote,
           qrPayload,
           payout,
-          // Giờ CSDL như `student_ledger.created_at`: tuổi nợ so hai mốc này.
-          issuedAt: sql`clock_timestamp()`,
+          // `now()` như `student_ledger.created_at`: tuổi nợ so hai mốc này, và lần hủy bắt đầu sau lệnh phát hành phải được tính.
+          issuedAt: sql`now()`,
         })
         .where(and(eq(invoices.tenantId, tenantId), eq(invoices.id, inv.id)));
       if (paidByCredit)
