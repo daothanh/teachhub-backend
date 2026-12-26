@@ -505,7 +505,24 @@ describe('thông báo báo vắng', () => {
     }
   }, 60_000);
 
-  it('đính chính: FCM sập lúc báo vắng (delivery chưa sent) → cô sửa trong 10 phút cũng không có đính chính', async () => {
+  /** Tin đính chính trong app của học viên và trạng thái push của từng loại tin. */
+  const corrections = (s: string) =>
+    rows(
+      `select n.id from notifications n where type = 'student_absent_correction' and payload->>'studentId' = $1`,
+      [s],
+    );
+  const pushOf = async (s: string) =>
+    Object.fromEntries(
+      (
+        await rows(
+          `select n.type, d.status, d.error from notifications n left join notification_deliveries d on d.notification_id = n.id
+            where n.payload->>'studentId' = $1`,
+          [s],
+        )
+      ).map((r) => [r.type, r.error ?? r.status]),
+    );
+
+  it('đính chính: FCM sập lúc báo vắng → đính chính trong app, không push; job báo vắng chạy lại cũng không push nữa', async () => {
     use();
     const s = await student('Em Mười Hai');
     behaviour = (m) =>
@@ -514,17 +531,124 @@ describe('thông báo báo vắng', () => {
         error: 'messaging/unavailable',
         invalidToken: false,
       }));
-    await expect(
-      notifier.handle(event([await change(s, 'unexcused', null)])),
-    ).rejects.toThrow();
+    const absent = event([await change(s, 'unexcused', null)]);
+    await expect(notifier.handle(absent)).rejects.toThrow();
     behaviour = ok;
-    await notifier.handle(event([await change(s, 'present', 'unexcused')]));
+    sent = [];
+    const fix = event([await change(s, 'present', 'unexcused')]);
+    await notifier.handle(fix);
+    await notifier.handle(fix);
+    await notifier.handle(absent);
+    expect(await corrections(s)).toHaveLength(1);
+    expect(await pushOf(s)).toEqual({
+      student_absent: 'retracted',
+      student_absent_correction: null,
+    });
+    expect(sent).toHaveLength(0);
+  });
+
+  it('đính chính: phụ huynh tắt push (không thiết bị) vẫn thấy đính chính trong app, không tạo lần gửi push', async () => {
+    use();
+    const s = await student('Em Tắt Push');
+    const quiet = await user();
+    await t.worker.query(
+      `update guardians set user_id = $2 where student_id = $1`,
+      [s, quiet.userId],
+    );
+    await notifier.handle(event([await change(s, 'unexcused', null)]));
+    expect(await pushOf(s)).toEqual({ student_absent: 'no_device' });
+    await notifier.handle(event([await change(s, 'late', 'unexcused')]));
     expect(
-      await rows(
-        `select 1 from notifications where type = 'student_absent_correction' and payload->>'studentId' = $1`,
-        [s],
-      ),
-    ).toHaveLength(0);
+      (await get(quiet)).json().items.map((i: { type: string }) => i.type),
+    ).toEqual(['student_absent_correction', 'student_absent']);
+    expect((await pushOf(s)).student_absent_correction).toBeNull();
+    expect(sent).toHaveLength(0);
+  });
+
+  it('đính chính tới giữa lúc tin vắng đã tạo mà push chưa gửi (còn trong hàng hoặc bị hoãn) → push vắng không gửi nữa', async () => {
+    use();
+    const s = await student('Em Còn Hàng');
+    const ev = event([await change(s, 'unexcused', null)]);
+    const pending = await notifier.tx.run({ userId: null }, (tx: unknown) =>
+      notifier.createNotifications(tx, ev),
+    );
+    expect(pending).toHaveLength(1);
+    await notifier.handle(event([await change(s, 'present', 'unexcused')]));
+    // `deliver` là đường gửi chung của job báo vắng và job gửi bù tin hoãn.
+    expect(await notifier.deliver(pending[0])).toBe(true);
+    expect(sent).toHaveLength(0);
+    expect(await corrections(s)).toHaveLength(1);
+
+    // Vắng lại sau khi đính chính là tin mới, vẫn push.
+    await notifier.handle(event([await change(s, 'unexcused', 'present')]));
+    expect(sent.map((m) => m.data.type)).toEqual(['student_absent']);
+  });
+
+  it('đính chính tới khi push vắng đang gửi dở → tin trong app có ngay, job ném để thử lại, push đính chính sau khi push vắng xong, đúng một lần', async () => {
+    use();
+    const s = await student('Em Đang Gửi');
+    let release!: () => void;
+    let started!: () => void;
+    const sending = new Promise<void>((r) => (started = r));
+    const gate = new Promise<void>((r) => (release = r));
+    notifier.push = {
+      enabled: true,
+      send: async (m: PushMessage[]) => {
+        sent.push(...m);
+        if (m[0]!.data.type === 'student_absent') {
+          started();
+          await gate;
+        }
+        return ok(m);
+      },
+    };
+    const absent = notifier.handle(event([await change(s, 'unexcused', null)]));
+    await sending;
+    const fix = event([await change(s, 'present', 'unexcused')]);
+    await expect(notifier.handle(fix)).rejects.toThrow();
+    expect(await corrections(s)).toHaveLength(1);
+    expect(sent.map((m) => m.data.type)).toEqual(['student_absent']);
+    release();
+    await absent;
+    await notifier.handle(fix);
+    await notifier.handle(fix);
+    expect(sent.map((m) => m.data.type)).toEqual([
+      'student_absent',
+      'student_absent_correction',
+    ]);
+    expect(await corrections(s)).toHaveLength(1);
+  });
+
+  it('đính chính sau 10 phút: không có tin đính chính, nhưng push vắng còn trong hàng vẫn bị hủy', async () => {
+    use();
+    const s = await student('Em Muộn');
+    const ev = event(
+      [await change(s, 'unexcused', null)],
+      new Date(Date.now() - 15 * 60_000),
+    );
+    const [p] = await notifier.tx.run({ userId: null }, (tx: unknown) =>
+      notifier.createNotifications(tx, ev),
+    );
+    await notifier.handle(event([await change(s, 'present', 'unexcused')]));
+    expect(await corrections(s)).toHaveLength(0);
+    expect(await notifier.deliver(p)).toBe(true);
+    expect(sent).toHaveLength(0);
+  });
+
+  it('đính chính xử lý sau một lần vắng mới hơn → không hủy push của lần vắng mới', async () => {
+    use();
+    const s = await student('Em Vắng Lại');
+    const at = (sec: number) => new Date(Date.now() - sec * 1000);
+    await notifier.handle(event([await change(s, 'unexcused', null)], at(60)));
+    const fix = event([await change(s, 'present', 'unexcused')], at(40));
+    const again = event([await change(s, 'unexcused', 'present')], at(20));
+    const [p] = await notifier.tx.run({ userId: null }, (tx: unknown) =>
+      notifier.createNotifications(tx, again),
+    );
+    await notifier.handle(fix);
+    sent = [];
+    expect(await notifier.deliver(p)).toBe(true);
+    expect(sent.map((m) => m.data.type)).toEqual(['student_absent']);
   });
 
   it('đính chính: dòng báo vắng cũ có event_at NULL dùng created_at dự phòng', async () => {

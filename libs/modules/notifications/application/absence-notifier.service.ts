@@ -17,6 +17,8 @@ export const TYPE_ABSENT_CORRECTION = 'student_absent_correction';
 export const CORRECTION_WINDOW_MS = 10 * 60_000;
 /** Dòng `queued` bỏ dở lâu hơn mức này coi như worker trước đã chết, được nhận lại. */
 const STALE_CLAIM_MS = 2 * 60_000;
+/** `notification_deliveries.error` của push báo vắng bị hủy vì cô đã đính chính: `failed` nhưng không bao giờ được nhận gửi lại. */
+const RETRACTED = 'retracted';
 
 export interface OutboxJobData {
   eventId: string;
@@ -30,7 +32,16 @@ export interface Pending {
   type: string;
   /** Mặc định khẩn (báo vắng); tin thường (vd. học phí sẵn sàng) đặt `false`. */
   urgent?: boolean;
+  /** Push báo vắng tương ứng đang gửi dở: chưa biết có tới không, để lần thử lại của job quyết định. */
+  wait?: boolean;
 }
+
+type Recipient = {
+  user_id: string;
+  membership_id: string | null;
+  /** Chỉ có ở đính chính: push của tin vắng đã gửi, đang gửi dở, hay chưa gửi (đã hủy). */
+  absence_push?: 'sent' | 'queued' | 'none';
+};
 
 /** Lỗi tạm thời của FCM: ném để BullMQ thử lại cả job (dòng đã `failed` sẽ được nhận lại, không gửi trùng cái đã `sent`). */
 export class PushDeliveryError extends Error {}
@@ -64,7 +75,7 @@ export class AbsenceNotifier {
     let failed = 0;
     for (const p of pending) {
       try {
-        if (!(await this.deliver(p))) failed++;
+        if (p.wait || !(await this.deliver(p))) failed++;
       } catch (e) {
         failed++;
         this.log.error(
@@ -106,6 +117,10 @@ export class AbsenceNotifier {
     }
     // US-6.2: lớp tắt báo vắng thì không tạo thông báo (không push, không xếp hàng gửi sau). Cả báo vắng lẫn đính chính.
     if (!isEnabled(ctx.settings, TYPE_ABSENT)) return [];
+    // Báo vắng và đính chính của cùng buổi xếp hàng: đính chính luôn thấy tin vắng đã tạo, hoặc báo vắng thấy điểm danh đã sửa.
+    await tx.execute(
+      sql`select pg_advisory_xact_lock(hashtextextended(${`absence:${payload.sessionId}`}, 0))`,
+    );
     const recordedAt = new Date(payload.recordedAt);
     const out: Pending[] = [];
 
@@ -137,16 +152,11 @@ export class AbsenceNotifier {
         sessionStartsAt: formatInZone(new Date(ctx.starts_at), ctx.tz),
       };
 
-      // Người nhận: đính chính chỉ tới người ĐÃ NHẬN (delivery 'sent') báo vắng của buổi này trong 10 phút trước đó;
-      // báo vắng chưa tới ai thì không có gì để đính chính.
-      // shortcut: dòng trước migration 0022 có event_at NULL thì lấy created_at làm dự phòng; bỏ coalesce khi không còn dòng cũ.
-      const recipients =
+      // Người nhận đính chính: ai đã có tin vắng trong app của buổi này trong 10 phút trước đó; push theo push của tin vắng.
+      const recipients: Recipient[] =
         type === TYPE_ABSENT
           ? (
-              await tx.execute<{
-                user_id: string;
-                membership_id: string | null;
-              }>(sql`
+              await tx.execute<Recipient>(sql`
                 select distinct g.user_id, m.id as membership_id
                 from guardians g
                 left join memberships m on m.user_id = g.user_id and m.role = 'parent' and m.status = 'active'
@@ -154,18 +164,13 @@ export class AbsenceNotifier {
                 where g.tenant_id = ${tenantId} and g.student_id = ${c.studentId}
                   and g.deleted_at is null and g.user_id is not null`)
             ).rows
-          : (
-              await tx.execute<{
-                user_id: string;
-                membership_id: string | null;
-              }>(sql`
-                select n.recipient_user_id as user_id, n.membership_id from notifications n
-                join notification_deliveries d on d.notification_id = n.id and d.channel = 'push' and d.status = 'sent'
-                where n.tenant_id = ${tenantId} and n.type = ${TYPE_ABSENT}
-                  and n.payload->>'sessionId' = ${payload.sessionId}
-                  and n.payload->>'studentId' = ${c.studentId}
-                  and coalesce(n.event_at, n.created_at) >= ${new Date(recordedAt.getTime() - CORRECTION_WINDOW_MS)}`)
-            ).rows;
+          : await this.retract(
+              tx,
+              tenantId,
+              payload.sessionId,
+              c.studentId,
+              recordedAt,
+            );
 
       for (const r of recipients) {
         if (!r.membership_id) {
@@ -182,10 +187,67 @@ export class AbsenceNotifier {
             on conflict (recipient_user_id, dedupe_key) do update set dedupe_key = excluded.dedupe_key
             returning id`)
         ).rows[0];
-        if (row) out.push({ notificationId: row.id, userId: r.user_id, type });
+        if (row && r.absence_push !== 'none')
+          out.push({
+            notificationId: row.id,
+            userId: r.user_id,
+            type,
+            wait: r.absence_push === 'queued',
+          });
       }
     }
     return out;
+  }
+
+  /**
+   * Hủy push của các tin vắng (buổi, học viên) ghi trước `recordedAt` mà chưa gửi, kể cả tin quá 10 phút; trả người có tin vắng
+   * trong 10 phút kèm trạng thái push của tin mới nhất.
+   * shortcut: dòng trước migration 0022 có event_at NULL thì lấy created_at làm dự phòng; bỏ coalesce khi không còn dòng cũ.
+   * shortcut: dòng `queued` bỏ dở quá 2 phút coi như chưa gửi; FCM đã nhận mà worker chết trước khi ghi `sent` thì người đó chỉ
+   * có đính chính trong app.
+   */
+  private async retract(
+    tx: Tx,
+    tenantId: string,
+    sessionId: string,
+    studentId: string,
+    recordedAt: Date,
+  ): Promise<Recipient[]> {
+    const absences = (
+      await tx.execute<{
+        id: string;
+        user_id: string;
+        membership_id: string | null;
+        recent: boolean;
+      }>(sql`
+        select n.id, n.recipient_user_id as user_id, n.membership_id,
+               coalesce(n.event_at, n.created_at) >= ${new Date(recordedAt.getTime() - CORRECTION_WINDOW_MS)} as recent
+          from notifications n
+         where n.tenant_id = ${tenantId} and n.type = ${TYPE_ABSENT}
+           and n.payload->>'sessionId' = ${sessionId} and n.payload->>'studentId' = ${studentId}
+           and (n.event_at is null or n.event_at <= ${recordedAt})
+         order by coalesce(n.event_at, n.created_at), n.id`)
+    ).rows;
+    const out = new Map<string, Recipient>();
+    for (const n of absences) {
+      const cancelled = await tx.execute(sql`
+        insert into notification_deliveries (id, notification_id, channel, status, error)
+        values (${uuidv7()}, ${n.id}, 'push', 'failed', ${RETRACTED})
+        on conflict (notification_id, channel) do update set status = 'failed', error = ${RETRACTED}
+          where notification_deliveries.status = 'failed'
+             or (notification_deliveries.status = 'queued'
+                 and notification_deliveries.created_at < now() - ${STALE_CLAIM_MS} * interval '1 millisecond')
+        returning id`);
+      const push = cancelled.rows.length
+        ? 'none'
+        : (
+            await tx.execute<{ status: 'sent' | 'queued' }>(
+              sql`select status from notification_deliveries where notification_id = ${n.id} and channel = 'push'`,
+            )
+          ).rows[0]!.status;
+      if (n.recent) out.set(n.user_id, { ...n, absence_push: push });
+    }
+    return [...out.values()];
   }
 
   /** `true` = xong (đã gửi hoặc không gửi được vĩnh viễn); `false` = lỗi tạm hoặc đang có người khác gửi, cần thử lại. */
@@ -198,15 +260,17 @@ export class AbsenceNotifier {
       const re = await tx.execute(sql`
         update notification_deliveries set status = 'queued', error = null, created_at = now()
         where notification_id = ${p.notificationId} and channel = 'push'
-          and (status = 'failed' or (status = 'queued' and created_at < now() - ${STALE_CLAIM_MS} * interval '1 millisecond'))
+          and ((status = 'failed' and error is distinct from ${RETRACTED}) or (status = 'queued' and created_at < now() - ${STALE_CLAIM_MS} * interval '1 millisecond'))
         returning id`);
       if (re.rows.length) return 'claimed';
       const cur = (
-        await tx.execute<{ status: string }>(
-          sql`select status from notification_deliveries where notification_id = ${p.notificationId} and channel = 'push'`,
+        await tx.execute<{ status: string; error: string | null }>(
+          sql`select status, error from notification_deliveries where notification_id = ${p.notificationId} and channel = 'push'`,
         )
       ).rows[0];
-      return cur?.status === 'sent' ? 'done' : 'busy';
+      return cur?.status === 'sent' || cur?.error === RETRACTED
+        ? 'done'
+        : 'busy';
     });
     if (claim === 'done') return true;
     // 'busy': lần trước còn dở (dòng queued chưa quá hạn); ném để BullMQ thử lại thay vì coi như xong.
