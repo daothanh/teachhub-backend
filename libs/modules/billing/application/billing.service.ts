@@ -42,6 +42,7 @@ import {
 import { monthEnd } from '../domain/billing-period.js';
 import { remainingOf } from '../domain/payment.js';
 import {
+  oldestUnpaidDue,
   planCarryOver,
   prevAdjustmentDescription,
   stableUuid,
@@ -467,15 +468,14 @@ export class BillingService {
         .set({
           totalAmount: inv.totalAmount,
           clampedAmount: 0,
-          oldestDueDate: st.open.length
-            ? st.open.map((o) => o.dueDate).sort()[0]!
-            : null,
+          oldestDueDate: oldestUnpaidDue(st.open, st.balance),
           status: 'issued',
           code,
           transferNote,
           qrPayload,
           payout,
-          issuedAt: new Date(),
+          // `now()` như `student_ledger.created_at`: tuổi nợ so hai mốc này, và lần hủy bắt đầu sau lệnh phát hành phải được tính.
+          issuedAt: sql`now()`,
         })
         .where(and(eq(invoices.tenantId, tenantId), eq(invoices.id, inv.id)));
       if (paidByCredit)

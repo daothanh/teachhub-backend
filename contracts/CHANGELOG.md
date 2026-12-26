@@ -18,6 +18,10 @@
 - `DELETE /me` của nhân sự duy nhất trong không gian thu hồi mọi lời mời phụ huynh đang chờ của không gian đó. `POST /invites/preview`, `/invites/accept`, `/invites/redeem-code` trả 410 `INVITE_INVALID` cho mọi lời mời của không gian đã xóa, kể cả không gian xóa trước bản này (trước đây link còn hạn vẫn liên kết được).
 - Migration `0047_revoke_invites_deleted_tenant` (viết tay): thay thân ba hàm `delete_account`, `preview_invite`, `redeem_invite`; không đổi chữ ký, quyền hay bảng.
 
+## Sửa tuổi nợ sai ở danh sách công nợ (T11, US-8.3; không đổi schema)
+
+- `GET /receivables`: `oldestDueDate`, `overdueDays`, `agingBucket` và `summary.buckets` không còn lấy hạn của khoản nợ đã trả hoặc đã chuyển kỳ. Trước đây học viên từng chuyển nợ hoặc trả thừa bị báo quá hạn oan dù chỉ còn hóa đơn chưa tới hạn. Số dư sổ ≤ 0: chỉ tính theo hóa đơn còn nợ; số dư sổ > 0: thêm hạn (của kỳ) các khoản ghi nợ còn lại từ lần phát hành cuối, sau khi bù trừ trả thừa với hủy trả thừa trên cùng hóa đơn rồi trả khoản cũ trước. Nợ chuyển từ hóa đơn chưa trả vẫn giữ hạn gốc; hóa đơn phát hành khi trả thừa đã bù hết nợ cũ (dòng `carry_over` ≤ 0 hoặc không có) tính theo hạn của kỳ mình, kể cả hóa đơn đã phát hành trước bản này; trả thừa chỉ bù hết một phần nợ cũ thì hóa đơn mới mang hạn của khoản cũ nhất còn nợ. Giới hạn: hóa đơn phát hành trước bản này mà có dòng nợ kỳ trước (`carry_over` > 0) thì giữ hạn đã lưu; hạn thừa đã chuyển tiếp vào đó không suy lại được. Số nợ và số học viên không đổi; một số học viên có thể chuyển nhóm tuổi nợ.
+
 ## Thông báo đổi lịch tới phụ huynh và học sinh (US-2.2 AC1, US-6.1; không đổi schema, không migration)
 
 - Dời, hủy, tạo buổi bù giờ tạo thông báo `schedule_changed` (trước đây worker chỉ ghi log) cho phụ huynh đã kích hoạt và tài khoản học sinh của học viên đang ở lớp, kèm push chữ chung. Payload đúng như đã khai: `{ classId, className, sessionId, change, sessionStartsAt, previousStartsAt, reason }`; mỗi người một tin dù có nhiều con cùng lớp.

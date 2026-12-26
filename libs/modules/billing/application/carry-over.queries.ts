@@ -8,6 +8,7 @@ import {
   gte,
   isNotNull,
   sql,
+  type SQL,
 } from 'drizzle-orm';
 import { uuidv7 } from '@teachhub/core';
 import {
@@ -74,12 +75,23 @@ const monthsBack = (monthStart: string, n: number): string => {
   return new Date(Date.UTC(y, m - 1 - n, 1)).toISOString().slice(0, 10);
 };
 
+/**
+ * Hạn nợ của hóa đơn (`i`, `p`: tên hoặc alias của `invoices`, `billing_periods` trong truy vấn): `oldest_due_date` chỉ khi hóa đơn
+ * thật sự mang nợ kỳ trước (dòng `carry_over` > 0), không thì hạn của kỳ. Hóa đơn phát hành trước bản sửa có thể lưu hạn của khoản
+ * nợ đã được trả thừa bù hết, và cột đó không sửa được sau phát hành.
+ */
+export const debtDueDate = (i: SQL, p: SQL) => sql<string>`case
+  when ${i}.oldest_due_date is not null and exists (
+    select 1 from invoice_lines cl where cl.tenant_id = ${i}.tenant_id and cl.invoice_id = ${i}.id
+       and cl.kind = 'carry_over' and cl.amount > 0)
+  then ${i}.oldest_due_date else ${p}.due_date end`;
+
 export interface OpenInvoice {
   id: string;
   periodMonth: string;
   /** total − paid − carried (> 0). */
   remaining: number;
-  /** Hạn nợ của hóa đơn: `oldest_due_date` nếu đã nhận khoản chuyển kỳ, không thì hạn của kỳ. */
+  /** Hạn nợ của hóa đơn (`debtDueDate`). */
   dueDate: string;
 }
 
@@ -115,9 +127,8 @@ export async function loadCarryState(
       total: invoices.totalAmount,
       paid: invoices.paidAmount,
       carried: invoices.carriedAmount,
-      oldest: invoices.oldestDueDate,
       periodMonth: billingPeriods.periodMonth,
-      dueDate: billingPeriods.dueDate,
+      dueDate: sql<string>`(${debtDueDate(sql`invoices`, sql`billing_periods`)})::text`,
     })
     .from(invoices)
     .innerJoin(
@@ -143,7 +154,7 @@ export async function loadCarryState(
         id: r.id,
         periodMonth: r.periodMonth,
         remaining,
-        dueDate: r.oldest ?? r.dueDate,
+        dueDate: r.dueDate,
       });
   }
   const bal = await t
