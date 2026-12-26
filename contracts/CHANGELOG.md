@@ -2,6 +2,15 @@
 
 `contracts/openapi.json` sinh từ schema zod bằng `pnpm openapi:gen`; file này ghi endpoint thêm mới theo sprint. Chỉ thêm, không đổi endpoint cũ (CI chặn bằng `oasdiff`).
 
+## Đính chính báo vắng tới cả người không nhận push (US-3.2 AC3; không đổi schema)
+
+- `student_absent_correction` nay vào hộp thông báo của mọi phụ huynh đã có tin vắng trong app của buổi đó trong 10 phút và còn liên kết với học viên; trước đây chỉ người đã nhận push báo vắng. Push đính chính vẫn chỉ gửi cho người mà push báo vắng đã gửi.
+- Push báo vắng chưa gửi (đang chờ thử lại) bị hủy khi giáo viên đã sửa thành có mặt hoặc đi muộn. Giáo viên chấm vắng lại trước khi đính chính được xử lý thì không có tin đính chính. Không migration.
+
+## Ngày buổi học ở dòng hóa đơn của phụ huynh (P03; chỉ thêm, không có thay đổi phá vỡ)
+
+- `FamilyInvoiceLine` (`GET /family/invoices/{id}`) thêm `sessionDate` (`YYYY-MM-DD` hoặc null), cùng nguồn với `InvoiceLine.sessionDate` của giáo viên: có với dòng `session` và dòng `prev_adjustment` do một buổi. `description` giữ nguyên chuỗi cũ. Server bản cũ chưa trả: client coi là có thể thiếu. Không migration.
+
 ## Lọc quá hạn ở danh sách công nợ (T11, US-8.3; chỉ thêm, không có thay đổi phá vỡ)
 
 - `GET /receivables` nhận thêm `overdue=true` (tùy chọn; giá trị khác → 422): chỉ học viên có `overdueDays` > 0, kết hợp được với `agingBucket`, `classId`, `q`; `total` đếm sau khi lọc.

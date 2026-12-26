@@ -31,7 +31,8 @@ export class UrgentProcessor extends WorkerHost {
     if (job.name === ATTENDANCE_RECORDED) return this.absence.handle(job.data);
     if (job.name === SCHEDULE_CHANGED)
       return this.scheduleChanged.handle(job.data);
-    this.log.warn(`loại sự kiện khẩn chưa có xử lý: ${job.name}`);
+    // Ném lỗi để job thử lại (vd. worker bản cũ lúc triển khai) rồi nằm ở hàng `failed`, không bị nuốt im lặng.
+    throw new Error(`chưa có xử lý cho sự kiện khẩn ${job.name}`);
   }
 
   /**

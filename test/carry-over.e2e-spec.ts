@@ -1430,6 +1430,7 @@ describe('carry-over: chuyển kỳ lúc phát hành, sổ học viên, công n�
       ['Ăn Khoa', 45, 40_000],
       ['Ân Hà', -5, 80_000],
       ['Dung Vũ', 90, 160_000],
+      ['Dung Vũ', -3, 5_000], // trùng tên
       ['đỗ An', 30, 320_000],
       ['Đỗ Bình', -10, 640_000],
       ['Ông Tư', 31, 1_280_000],
@@ -1450,7 +1451,7 @@ describe('carry-over: chuyển kỳ lúc phát hành, sổ học viên, công n�
         await addStudent(G, sid, name);
         await mkOldInvoice(
           sid,
-          `2025-0${i + 1}-01`,
+          `2025-${String(i + 1).padStart(2, '0')}-01`,
           shift(dueAgo),
           amount,
           G.tenantId,
@@ -1477,6 +1478,19 @@ describe('carry-over: chuyển kỳ lúc phát hành, sổ học viên, công n�
       for (const page of [1, 2, 3])
         paged.push(...names(await rec(`${url}asc&pageSize=4&page=${page}`)));
       expect(paged).toEqual(expected);
+    });
+
+    it('hai em trùng tên nằm hai bên ranh giới trang: không lặp, không sót, thứ tự theo studentId ở cả hai chiều', async () => {
+      for (const dir of ['asc', 'desc']) {
+        const url = `?sortField=studentName&sortOrder=${dir}&pageSize=5&page=`;
+        const [p1, p2] = [await rec(`${url}1`), await rec(`${url}2`)];
+        const twins = [p1.items[4]!, p2.items[0]!];
+        expect(twins.map((i) => i.studentName)).toEqual(['Dung Vũ', 'Dung Vũ']);
+        expect(twins[0]!.studentId < twins[1]!.studentId).toBe(true);
+        expect(
+          new Set([...p1.items, ...p2.items].map((i) => i.studentId)).size,
+        ).toBe(debts.length);
+      }
     });
 
     it('overdue=true: chỉ dòng overdueDays > 0, `total` đếm sau lọc dù nhiều trang, bằng summary.overdue; summary không đổi theo chip', async () => {

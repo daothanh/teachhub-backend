@@ -147,6 +147,29 @@ describe('outbox', () => {
     expect(await urgent.getJob(row.id)).toBeUndefined();
   }, 60_000);
 
+  it('một lô đẩy sang hàng đợi theo thứ tự id (thứ tự ghi)', async () => {
+    await reset();
+    await record('attendance_recorded', 40);
+    const ids = (await q('select id from outbox_events order by id')).map(
+      (r) => r.id as string,
+    );
+    // id đầu có lịch muộn nhất và nằm cuối bảng: cả thứ tự lịch lẫn thứ tự vật lý đều ngược với id.
+    for (const [i, id] of [...ids].reverse().entries())
+      await workerPool.query(
+        `update outbox_events set next_attempt_at = now() - interval '1 minute' + $2 * interval '1 millisecond' where id = $1`,
+        [id, i],
+      );
+    const added: string[] = [];
+    const queue = {
+      add: (_: string, d: { eventId: string }) => {
+        added.push(d.eventId);
+        return Promise.resolve();
+      },
+    } as unknown as Queue;
+    expect(await relay(queue, queue).relayBatch()).toBe(40);
+    expect(added).toEqual(ids);
+  });
+
   it('một sự kiện lỗi riêng trong lô → các sự kiện khác vẫn gửi, sự kiện lỗi tăng attempts', async () => {
     await reset();
     await record('ok_a');

@@ -99,7 +99,9 @@ export const envSchema = z
     APPLE_JWKS_URL: z.url().default('https://appleid.apple.com/auth/keys'),
     APPLE_ANDROID_ENABLED: z.stringbool().default(false),
     /** Return URL đăng ký cho Services ID; Apple POST form về đây. Mỗi môi trường một URL (dev trỏ thẳng api-dev). */
-    APPLE_ANDROID_RETURN_URL: z.url().default('https://app.dayhoc.app/auth/apple/callback'),
+    APPLE_ANDROID_RETURN_URL: z
+      .url()
+      .default('https://app.dayhoc.app/auth/apple/callback'),
     /** Số proxy tin cậy phía trước api (đọc lúc dựng Fastify trong app.ts). */
     TRUST_PROXY_HOPS: z.coerce.number().int().min(0).default(1),
     /** Nhân mọi giới hạn tần suất theo IP (test e2e đặt lớn để không vướng). */
@@ -126,10 +128,11 @@ export const envSchema = z
       .default('2026-12-01'),
     /**
      * Gốc link mời; token nằm ở fragment `#t=` nên không vào log máy chủ. Trang và AASA chỉ khớp `/i/` (`/i` trả 404),
-     * nên giá trị cũ không có `/` cuối được thêm vào.
+     * nên giá trị cũ không có `/` cuối được thêm vào. Có `?` hoặc `#` thì `/` và `#t=` nối vào sai chỗ: từ chối.
      */
     INVITE_BASE_URL: z
       .url()
+      .refine((v) => !/[?#]/.test(v), 'không được có ? hoặc #')
       .default('https://dayhoc.app/i/')
       .transform((v) => (v.endsWith('/') ? v : `${v}/`)),
     /** Khóa HMAC băm IP của consents. Bắt buộc ngoài local/test; local/test dùng khóa tạm cố định. */
