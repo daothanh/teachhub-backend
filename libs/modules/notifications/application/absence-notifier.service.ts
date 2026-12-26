@@ -128,15 +128,14 @@ export class AbsenceNotifier {
       const type = isNewAbsence(c.previousStatus, c.status)
         ? TYPE_ABSENT
         : TYPE_ABSENT_CORRECTION;
-      if (type === TYPE_ABSENT) {
-        // Sự kiện có thể tới sau bản đính chính (retry, đảo thứ tự): chỉ báo khi dòng điểm danh còn vắng không phép.
-        const cur = (
-          await tx.execute<{ status: string }>(
-            sql`select status from attendance where tenant_id = ${tenantId} and id = ${c.attendanceId}`,
-          )
-        ).rows[0];
-        if (cur?.status !== 'unexcused') continue;
-      }
+      const cur = (
+        await tx.execute<{ status: string }>(
+          sql`select status from attendance where tenant_id = ${tenantId} and id = ${c.attendanceId}`,
+        )
+      ).rows[0];
+      const absentNow = cur?.status === 'unexcused';
+      // Sự kiện có thể tới sau bản đính chính (retry, đảo thứ tự): chỉ báo khi dòng điểm danh còn vắng không phép.
+      if (type === TYPE_ABSENT && !absentNow) continue;
       const student = (
         await tx.execute<{ full_name: string }>(
           sql`select full_name from students where tenant_id = ${tenantId} and id = ${c.studentId}`,
@@ -152,6 +151,7 @@ export class AbsenceNotifier {
         sessionStartsAt: formatInZone(new Date(ctx.starts_at), ctx.tz),
       };
 
+      const dedupeKey = `${type}:${eventId}:${c.studentId}`;
       // Người nhận đính chính: ai đã có tin vắng trong app của buổi này trong 10 phút trước đó; push theo push của tin vắng.
       const recipients: Recipient[] =
         type === TYPE_ABSENT
@@ -170,7 +170,10 @@ export class AbsenceNotifier {
               payload.sessionId,
               c.studentId,
               recordedAt,
+              dedupeKey,
             );
+      // Cô đã chấm vắng lại: chỉ hủy push vắng cũ ở trên, không nói "có mặt" sau tin vắng mới.
+      if (type === TYPE_ABSENT_CORRECTION && absentNow) continue;
 
       for (const r of recipients) {
         if (!r.membership_id) {
@@ -183,7 +186,7 @@ export class AbsenceNotifier {
           await tx.execute<{ id: string }>(sql`
             insert into notifications (id, tenant_id, recipient_user_id, membership_id, type, urgency, payload, dedupe_key, event_at)
             values (${uuidv7()}, ${tenantId}, ${r.user_id}, ${r.membership_id}, ${type}, 'urgent',
-                    ${JSON.stringify(body)}::jsonb, ${`${type}:${eventId}:${c.studentId}`}, ${recordedAt})
+                    ${JSON.stringify(body)}::jsonb, ${dedupeKey}, ${recordedAt})
             on conflict (recipient_user_id, dedupe_key) do update set dedupe_key = excluded.dedupe_key
             returning id`)
         ).rows[0];
@@ -201,7 +204,8 @@ export class AbsenceNotifier {
 
   /**
    * Hủy push của các tin vắng (buổi, học viên) ghi trước `recordedAt` mà chưa gửi, kể cả tin quá 10 phút; trả người có tin vắng
-   * trong 10 phút kèm trạng thái push của tin mới nhất.
+   * trong 10 phút và còn liên kết sống với học viên. `sent` khi có tin vắng đã tới mà chưa đính chính nào (trừ chính sự kiện này,
+   * `dedupeKey`) được push sau đó; còn tin đang gửi dở thì `queued`.
    * shortcut: dòng trước migration 0022 có event_at NULL thì lấy created_at làm dự phòng; bỏ coalesce khi không còn dòng cũ.
    * shortcut: dòng `queued` bỏ dở quá 2 phút coi như chưa gửi; FCM đã nhận mà worker chết trước khi ghi `sent` thì người đó chỉ
    * có đính chính trong app.
@@ -212,6 +216,7 @@ export class AbsenceNotifier {
     sessionId: string,
     studentId: string,
     recordedAt: Date,
+    dedupeKey: string,
   ): Promise<Recipient[]> {
     const absences = (
       await tx.execute<{
@@ -219,9 +224,19 @@ export class AbsenceNotifier {
         user_id: string;
         membership_id: string | null;
         recent: boolean;
+        corrected: boolean;
       }>(sql`
         select n.id, n.recipient_user_id as user_id, n.membership_id,
-               coalesce(n.event_at, n.created_at) >= ${new Date(recordedAt.getTime() - CORRECTION_WINDOW_MS)} as recent
+               coalesce(n.event_at, n.created_at) >= ${new Date(recordedAt.getTime() - CORRECTION_WINDOW_MS)}
+                 and exists (select 1 from guardians g join memberships m on m.user_id = g.user_id
+                              where g.tenant_id = n.tenant_id and g.student_id = ${studentId} and g.user_id = n.recipient_user_id
+                                and g.deleted_at is null and m.id = n.membership_id and m.status = 'active') as recent,
+               exists (select 1 from notifications k
+                         join notification_deliveries d on d.notification_id = k.id and d.channel = 'push' and d.status = 'sent'
+                        where k.recipient_user_id = n.recipient_user_id and k.tenant_id = n.tenant_id
+                          and k.type = ${TYPE_ABSENT_CORRECTION} and k.dedupe_key <> ${dedupeKey}
+                          and k.payload->>'sessionId' = ${sessionId} and k.payload->>'studentId' = ${studentId}
+                          and k.event_at >= coalesce(n.event_at, n.created_at)) as corrected
           from notifications n
          where n.tenant_id = ${tenantId} and n.type = ${TYPE_ABSENT}
            and n.payload->>'sessionId' = ${sessionId} and n.payload->>'studentId' = ${studentId}
@@ -245,7 +260,19 @@ export class AbsenceNotifier {
               sql`select status from notification_deliveries where notification_id = ${n.id} and channel = 'push'`,
             )
           ).rows[0]!.status;
-      if (n.recent) out.set(n.user_id, { ...n, absence_push: push });
+      if (!n.recent) continue;
+      const before = out.get(n.user_id)?.absence_push;
+      const state = push === 'sent' && n.corrected ? 'none' : push;
+      out.set(n.user_id, {
+        user_id: n.user_id,
+        membership_id: n.membership_id,
+        absence_push:
+          before === 'queued' || state === 'queued'
+            ? 'queued'
+            : before === 'sent'
+              ? 'sent'
+              : state,
+      });
     }
     return [...out.values()];
   }

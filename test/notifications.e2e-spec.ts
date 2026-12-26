@@ -649,7 +649,105 @@ describe('thông báo báo vắng', () => {
     sent = [];
     expect(await notifier.deliver(p)).toBe(true);
     expect(sent.map((m) => m.data.type)).toEqual(['student_absent']);
+    expect(await corrections(s)).toHaveLength(0); // đang vắng: không nói "có mặt" sau tin vắng mới
   });
+
+  it('vắng → có mặt → vắng, đính chính chạy lại sau tin vắng mới → không push đính chính; push vắng cũ chưa gửi vẫn bị hủy', async () => {
+    use();
+    const s = await student('Em Đổi Ý');
+    const at = (sec: number) => new Date(Date.now() - sec * 1000);
+    const create = (ev: unknown) =>
+      notifier.tx.run({ userId: null }, (tx: unknown) =>
+        notifier.createNotifications(tx, ev),
+      );
+    const [old] = await create(
+      event([await change(s, 'unexcused', null)], at(60)),
+    );
+    const fix = event([await change(s, 'present', 'unexcused')], at(40));
+    await notifier.handle(
+      event([await change(s, 'unexcused', 'present')], at(20)),
+    );
+    await notifier.handle(fix);
+    expect(await notifier.deliver(old)).toBe(true);
+    expect(sent).toHaveLength(1);
+    expect(sent[0]!.data.type).toBe('student_absent');
+    expect(sent[0]!.data.notificationId).not.toBe(old.notificationId);
+    expect(await corrections(s)).toHaveLength(0);
+  });
+
+  it('push đính chính: tin vắng trước đã tới mà chưa được đính chính, tin vắng sau chưa gửi → vẫn push; đã đính chính rồi thì không push lại', async () => {
+    use();
+    const at = (sec: number) => new Date(Date.now() - sec * 1000);
+    const types = () => sent.map((m) => m.data.type);
+    const down = (m: PushMessage[]) =>
+      m.map(() => ({
+        ok: false as const,
+        error: 'messaging/unavailable',
+        invalidToken: false,
+      }));
+
+    const a = await student('Em Chưa Đính Chính');
+    await notifier.handle(event([await change(a, 'unexcused', null)], at(60)));
+    behaviour = down;
+    await expect(
+      notifier.handle(event([await change(a, 'unexcused', 'present')], at(20))),
+    ).rejects.toThrow();
+    behaviour = ok;
+    sent = [];
+    await notifier.handle(event([await change(a, 'present', 'unexcused')]));
+    expect(types()).toEqual(['student_absent_correction']);
+
+    const b = await student('Em Đã Đính Chính');
+    await notifier.handle(event([await change(b, 'unexcused', null)], at(60)));
+    await notifier.handle(
+      event([await change(b, 'present', 'unexcused')], at(40)),
+    );
+    behaviour = down;
+    await expect(
+      notifier.handle(event([await change(b, 'unexcused', 'present')], at(20))),
+    ).rejects.toThrow();
+    behaviour = ok;
+    sent = [];
+    await notifier.handle(event([await change(b, 'present', 'unexcused')]));
+    expect(sent).toHaveLength(0);
+    expect(await corrections(b)).toHaveLength(2);
+  });
+
+  it.each([
+    [
+      'gỡ khỏi học viên',
+      `update guardians set deleted_at = now() where student_id = $1`,
+    ],
+    [
+      'bỏ liên kết tài khoản',
+      `update guardians set user_id = null where student_id = $1`,
+    ],
+    [
+      'thu hồi vai trò',
+      `update memberships set status = 'revoked' where user_id in (select user_id from guardians where student_id = $1)`,
+    ],
+  ])(
+    'phụ huynh đã bị %s sau tin vắng → không nhận đính chính',
+    async (_, unlink) => {
+      use();
+      const s = await student('Em Gỡ');
+      const p = await user();
+      await t.worker.query(
+        `update guardians set user_id = $2 where student_id = $1`,
+        [s, p.userId],
+      );
+      await t.worker.query(
+        `insert into devices (id, user_id, token, platform) values ($1, $2, $3, 'android')`,
+        [randomUUID(), p.userId, `fcm-${randomUUID()}`],
+      );
+      await notifier.handle(event([await change(s, 'unexcused', null)]));
+      expect(sent).toHaveLength(1);
+      await t.worker.query(unlink, [s]);
+      await notifier.handle(event([await change(s, 'present', 'unexcused')]));
+      expect(await corrections(s)).toHaveLength(0);
+      expect(sent).toHaveLength(1);
+    },
+  );
 
   it('đính chính: dòng báo vắng cũ có event_at NULL dùng created_at dự phòng', async () => {
     use();

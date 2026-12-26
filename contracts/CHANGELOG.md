@@ -4,8 +4,8 @@
 
 ## Đính chính báo vắng tới cả người không nhận push (US-3.2 AC3; không đổi schema)
 
-- `student_absent_correction` nay vào hộp thông báo của mọi phụ huynh đã có tin vắng trong app của buổi đó trong 10 phút; trước đây chỉ người đã nhận push báo vắng. Push đính chính vẫn chỉ gửi cho người mà push báo vắng đã gửi.
-- Push báo vắng chưa gửi (đang chờ thử lại) bị hủy khi giáo viên đã sửa thành có mặt hoặc đi muộn. Không migration.
+- `student_absent_correction` nay vào hộp thông báo của mọi phụ huynh đã có tin vắng trong app của buổi đó trong 10 phút và còn liên kết với học viên; trước đây chỉ người đã nhận push báo vắng. Push đính chính vẫn chỉ gửi cho người mà push báo vắng đã gửi.
+- Push báo vắng chưa gửi (đang chờ thử lại) bị hủy khi giáo viên đã sửa thành có mặt hoặc đi muộn. Giáo viên chấm vắng lại trước khi đính chính được xử lý thì không có tin đính chính. Không migration.
 
 ## Ngày buổi học ở dòng hóa đơn của phụ huynh (P03; chỉ thêm, không có thay đổi phá vỡ)
 
