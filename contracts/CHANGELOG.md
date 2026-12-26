@@ -6,6 +6,21 @@
 
 - `GET /receivables`: `oldestDueDate`, `overdueDays`, `agingBucket` và `summary.buckets` không còn lấy hạn của khoản nợ đã trả hoặc đã chuyển kỳ. Trước đây học viên từng chuyển nợ hoặc trả thừa bị báo quá hạn oan dù chỉ còn hóa đơn chưa tới hạn. Số dư sổ ≤ 0: chỉ tính theo hóa đơn còn nợ; số dư sổ > 0: thêm hạn (của kỳ) các khoản ghi nợ còn lại từ lần phát hành cuối, sau khi bù trừ trả thừa với hủy trả thừa trên cùng hóa đơn rồi trả khoản cũ trước. Nợ chuyển từ hóa đơn chưa trả vẫn giữ hạn gốc; hóa đơn phát hành khi trả thừa đã bù hết nợ cũ (dòng `carry_over` ≤ 0 hoặc không có) tính theo hạn của kỳ mình, kể cả hóa đơn đã phát hành trước bản này; trả thừa chỉ bù hết một phần nợ cũ thì hóa đơn mới mang hạn của khoản cũ nhất còn nợ. Giới hạn: hóa đơn phát hành trước bản này mà có dòng nợ kỳ trước (`carry_over` > 0) thì giữ hạn đã lưu; hạn thừa đã chuyển tiếp vào đó không suy lại được. Số nợ và số học viên không đổi; một số học viên có thể chuyển nhóm tuổi nợ.
 
+## Thông báo đổi lịch tới phụ huynh và học sinh (US-2.2 AC1, US-6.1; không đổi schema, không migration)
+
+- Dời, hủy, tạo buổi bù giờ tạo thông báo `schedule_changed` (trước đây worker chỉ ghi log) cho phụ huynh đã kích hoạt và tài khoản học sinh của học viên đang ở lớp, kèm push chữ chung. Payload đúng như đã khai: `{ classId, className, sessionId, change, sessionStartsAt, previousStartsAt, reason }`; mỗi người một tin dù có nhiều con cùng lớp.
+- `notificationSettings.schedule = false` có hiệu lực: không tạo thông báo, không push, không gửi bù khi bật lại.
+- Chỉ báo học viên đã vào học tính tới ngày buổi (khi dời: ngày muộn hơn giữa giờ cũ và mới).
+- Giờ yên lặng: buổi ở giờ cũ hoặc giờ mới đang diễn ra hay bắt đầu trong 24 giờ tới thì `urgency = urgent`, gửi ngay; còn lại `normal`, hoãn tới hết khung.
+- Đổi liên tiếp: mỗi lần đổi một tin; sự kiện mà buổi đã đổi tiếp trước khi worker xử lý thì bỏ qua, trừ tin khẩn vẫn gửi. Diff `openapi.json` chỉ là mô tả của ba endpoint đổi lịch.
+
+## Chống ghi thu trùng khi số nợ trên máy đã cũ (T11a, US-7.4; chỉ thêm, không có thay đổi phá vỡ)
+
+- `POST /invoices/{id}/payments` nhận thêm `expectedRemainingAmount` (tùy chọn, số nguyên 1…100.000.000.000): số còn nợ người dùng đang thấy. Có gửi mà không khớp → 409 `CONFLICT_STALE`, không ghi gì, `details` `{ reason, status, remainingAmount }` với `reason` = `claim_pending` (hóa đơn đang `pending_confirmation`, dù số có khớp) | `remaining_changed`. Không gửi: như trước, kể cả hóa đơn `pending_confirmation` vẫn ghi được.
+- 409 `INVOICE_NOT_PAYABLE` của endpoint này thêm `details` `{ status, remainingAmount }` (`remainingAmount` luôn 0), có hay không gửi trường. Khi duyệt báo chuyển khoản (`POST /payment-claims/{id}/resolve`) cũng có `details` này.
+- Trường mới là một phần nội dung của `Idempotency-Key`: gửi lại phải giữ nguyên giá trị cũ. Khóa đã thành công trả lại kết quả cũ dù số nợ đã đổi.
+- Server bản cũ bỏ qua trường này và vẫn ghi: deploy backend trước app. Không migration.
+
 ## Hủy hóa đơn kèm bản nháp thay thế (issue #239, US-7.3 AC4; chỉ thêm, không có thay đổi phá vỡ)
 
 - `POST /invoices/{id}/void` với `createReplacementDraft = true` (trước đây 422) hủy hóa đơn và tạo bản nháp thay thế cho cùng kỳ trong một giao dịch: tính lại theo điểm danh, ghi danh, học phí hiện tại; không chép giảm trừ, phụ thu; chỉ khi đó là kỳ mới nhất của tenant. Phản hồi trả id ở `replacementInvoiceId`; gọi lại trên hóa đơn đã hủy cũng trả id này (có hay không cờ). Không cờ: chỉ hủy như trước.

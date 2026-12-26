@@ -80,6 +80,11 @@ export const recordPaymentRequestSchema = z
       example: '2027-01-05',
     }),
     note: z.string().trim().max(300).optional(),
+    expectedRemainingAmount: z.int().min(1).max(MAX_VND).optional().meta({
+      description:
+        'Số còn nợ (`remainingAmount`) của hóa đơn mà người dùng đang thấy khi bấm lưu. Có gửi: số còn nợ hiện tại khác, hoặc hóa đơn đang `pending_confirmation` → 409 `CONFLICT_STALE`, không ghi gì. Bỏ trống: không kiểm',
+      example: 1200000,
+    }),
   })
   .meta({
     id: 'RecordPaymentRequest',

@@ -42,8 +42,8 @@ export function isEventError(e: unknown): boolean {
   );
 }
 
-/** Sự kiện khẩn (báo vắng, NFR-02) đi hàng đợi riêng, tách khỏi tác vụ nặng. */
-const URGENT_TYPES = new Set(['attendance_recorded']);
+/** Sự kiện khẩn (báo vắng, NFR-02; đổi lịch ≤ 1 phút, US-2.2) đi hàng đợi riêng, tách khỏi tác vụ nặng. */
+const URGENT_TYPES = new Set(['attendance_recorded', 'schedule_changed']);
 
 export const OUTBOX_QUEUE_URGENT = 'urgent';
 export const OUTBOX_QUEUE_DEFAULT = 'events';

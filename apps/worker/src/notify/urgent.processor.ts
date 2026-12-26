@@ -8,7 +8,9 @@ import { ATTENDANCE_RECORDED } from '@teachhub/modules/attendance';
 import {
   AbsenceNotifier,
   type OutboxJobData,
+  ScheduleChangedNotifier,
 } from '@teachhub/modules/notifications';
+import { SCHEDULE_CHANGED } from '@teachhub/modules/schedule';
 import { OUTBOX_QUEUE_URGENT } from '../outbox/outbox-policy.js';
 
 /** Consumer hàng đợi `urgent` do outbox relay đẩy sang (S3-BE-04). Job idempotent theo `eventId`; ném lỗi để BullMQ thử lại. */
@@ -20,12 +22,15 @@ export class UrgentProcessor extends WorkerHost {
   constructor(
     private readonly absence: AbsenceNotifier,
     private readonly tx: TxService,
+    private readonly scheduleChanged: ScheduleChangedNotifier,
   ) {
     super();
   }
 
   async process(job: Job<OutboxJobData>): Promise<void> {
     if (job.name === ATTENDANCE_RECORDED) return this.absence.handle(job.data);
+    if (job.name === SCHEDULE_CHANGED)
+      return this.scheduleChanged.handle(job.data);
     this.log.warn(`loại sự kiện khẩn chưa có xử lý: ${job.name}`);
   }
 

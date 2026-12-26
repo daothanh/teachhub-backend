@@ -38,8 +38,9 @@ describe('outbox policy', () => {
     expect(isEventError(new Error('Connection is closed'))).toBe(false);
   });
 
-  it('báo vắng đi hàng urgent, còn lại hàng events', () => {
+  it('báo vắng và đổi lịch đi hàng urgent, còn lại hàng events', () => {
     expect(queueFor('attendance_recorded')).toBe('urgent');
+    expect(queueFor('schedule_changed')).toBe('urgent');
     expect(queueFor('invoice_issued')).toBe('events');
   });
 });

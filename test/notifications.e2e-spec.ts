@@ -477,7 +477,7 @@ describe('thông báo báo vắng', () => {
     const connection = new IORedis(t.redis.getConnectionUrl(), {
       maxRetriesPerRequest: null,
     });
-    const proc = new UrgentProcessor(notifier, notifier.tx);
+    const proc = new UrgentProcessor(notifier, notifier.tx, {} as never);
     const worker = new Worker('urgent', (job) => proc.process(job), {
       connection,
     });
@@ -547,7 +547,7 @@ describe('thông báo báo vắng', () => {
   it('job hết lượt thử: log error và đánh dấu outbox failed_at; lỗi giữa chừng thì không', async () => {
     const { UrgentProcessor } =
       await import('../apps/worker/src/notify/urgent.processor.js');
-    const proc = new UrgentProcessor(notifier, notifier.tx);
+    const proc = new UrgentProcessor(notifier, notifier.tx, {} as never);
     const id = randomUUID();
     await t.worker.query(
       `insert into outbox_events (id, tenant_id, type, payload, dispatched_at) values ($1, $2, 'attendance_recorded', '{}', now())`,

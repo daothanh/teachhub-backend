@@ -64,6 +64,7 @@ export class PaymentsController {
       'Sự kiện outbox `payment_recorded` sinh thông báo `payment_recorded` cho phụ huynh trong ≤ 1 phút (US-7.4 AC3); phụ huynh mở `GET /family/invoices/{id}` làm biên nhận. ' +
       '`amount` nhỏ hơn số còn nợ là thu một phần; bằng là thu đủ; lớn hơn vẫn nhận, hóa đơn `paid` và `overpaidAmount` > 0 (vào sổ học viên, trừ ở kỳ sau, US-7.6 AC2). `paidOn` mặc định hôm nay theo múi giờ tenant; phải từ ngày phát hành hóa đơn đến hôm nay, ngoài khoảng đó → 422 `VALIDATION_FAILED`. ' +
       'Chỉ hóa đơn `issued`, `partially_paid` hoặc `pending_confirmation`; hóa đơn `draft`, `void`, đã `paid` hay đã chuyển nợ sang hóa đơn kỳ sau (có dòng `carry_over` ở hóa đơn sau, `remainingAmount` về 0; thu ở hóa đơn sau) → 409 `INVOICE_NOT_PAYABLE`. Hóa đơn đã `paid` không nhận thêm: muốn nhận thêm tiền thì ghi vào kỳ sau (trả thừa ở lần ghi cuối đã vào sổ học viên). ' +
+      '409 `INVOICE_NOT_PAYABLE` kèm `details` `{ status, remainingAmount }`. Có gửi `expectedRemainingAmount` thì kiểm dưới khóa hóa đơn, không khớp → 409 `CONFLICT_STALE`, không ghi gì, `details` `{ reason, status, remainingAmount }` theo số hiện tại: `claim_pending` (phụ huynh đã báo chuyển khoản, hóa đơn đang `pending_confirmation`) hoặc `remaining_changed` (số còn nợ đã khác). Phát lại khóa cũ đã thành công vẫn trả kết quả cũ dù số còn nợ đã đổi. ' +
       '`Idempotency-Key` bắt buộc: gửi lại cùng khóa khi request đầu đang chạy → 409 `IDEMPOTENCY_IN_PROGRESS`; bấm lặp khi mạng chập chờn trả lại đúng kết quả đã lưu, chỉ có MỘT thanh toán; cùng khóa khác nội dung → 422 `IDEMPOTENCY_KEY_REUSED`. Giới hạn 20 lần/phút/user (429 `RATE_LIMITED`). ' +
       'Số tiền là số nguyên đồng. Hóa đơn của tenant khác → 404.',
   })
@@ -73,6 +74,7 @@ export class PaymentsController {
     'VALIDATION_FAILED',
     'NOT_FOUND',
     'INVOICE_NOT_PAYABLE',
+    'CONFLICT_STALE',
     'RATE_LIMITED',
   )
   record(

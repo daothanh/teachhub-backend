@@ -4920,7 +4920,7 @@
     },
     "/v1/invoices/{id}/payments": {
       "post": {
-        "description": "Chạy trong MỘT giao dịch có khóa hàng hóa đơn (`SELECT … FOR UPDATE`): thêm `payments`, tính lại trạng thái hóa đơn (`partially_paid` khi 0 < Σ < `totalAmount`, `paid` khi Σ ≥ `totalAmount`), ghi `student_ledger` (phần trả thừa) và `revenue_ledger` (một dòng đúng số tiền, US-9.5 AC1), ghi nhật ký kiểm toán, hủy các lời nhắc nợ chưa gửi khi thu đủ (US-7.5 AC2). Sự kiện outbox `payment_recorded` sinh thông báo `payment_recorded` cho phụ huynh trong ≤ 1 phút (US-7.4 AC3); phụ huynh mở `GET /family/invoices/{id}` làm biên nhận. `amount` nhỏ hơn số còn nợ là thu một phần; bằng là thu đủ; lớn hơn vẫn nhận, hóa đơn `paid` và `overpaidAmount` > 0 (vào sổ học viên, trừ ở kỳ sau, US-7.6 AC2). `paidOn` mặc định hôm nay theo múi giờ tenant; phải từ ngày phát hành hóa đơn đến hôm nay, ngoài khoảng đó → 422 `VALIDATION_FAILED`. Chỉ hóa đơn `issued`, `partially_paid` hoặc `pending_confirmation`; hóa đơn `draft`, `void`, đã `paid` hay đã chuyển nợ sang hóa đơn kỳ sau (có dòng `carry_over` ở hóa đơn sau, `remainingAmount` về 0; thu ở hóa đơn sau) → 409 `INVOICE_NOT_PAYABLE`. Hóa đơn đã `paid` không nhận thêm: muốn nhận thêm tiền thì ghi vào kỳ sau (trả thừa ở lần ghi cuối đã vào sổ học viên). `Idempotency-Key` bắt buộc: gửi lại cùng khóa khi request đầu đang chạy → 409 `IDEMPOTENCY_IN_PROGRESS`; bấm lặp khi mạng chập chờn trả lại đúng kết quả đã lưu, chỉ có MỘT thanh toán; cùng khóa khác nội dung → 422 `IDEMPOTENCY_KEY_REUSED`. Giới hạn 20 lần/phút/user (429 `RATE_LIMITED`). Số tiền là số nguyên đồng. Hóa đơn của tenant khác → 404.",
+        "description": "Chạy trong MỘT giao dịch có khóa hàng hóa đơn (`SELECT … FOR UPDATE`): thêm `payments`, tính lại trạng thái hóa đơn (`partially_paid` khi 0 < Σ < `totalAmount`, `paid` khi Σ ≥ `totalAmount`), ghi `student_ledger` (phần trả thừa) và `revenue_ledger` (một dòng đúng số tiền, US-9.5 AC1), ghi nhật ký kiểm toán, hủy các lời nhắc nợ chưa gửi khi thu đủ (US-7.5 AC2). Sự kiện outbox `payment_recorded` sinh thông báo `payment_recorded` cho phụ huynh trong ≤ 1 phút (US-7.4 AC3); phụ huynh mở `GET /family/invoices/{id}` làm biên nhận. `amount` nhỏ hơn số còn nợ là thu một phần; bằng là thu đủ; lớn hơn vẫn nhận, hóa đơn `paid` và `overpaidAmount` > 0 (vào sổ học viên, trừ ở kỳ sau, US-7.6 AC2). `paidOn` mặc định hôm nay theo múi giờ tenant; phải từ ngày phát hành hóa đơn đến hôm nay, ngoài khoảng đó → 422 `VALIDATION_FAILED`. Chỉ hóa đơn `issued`, `partially_paid` hoặc `pending_confirmation`; hóa đơn `draft`, `void`, đã `paid` hay đã chuyển nợ sang hóa đơn kỳ sau (có dòng `carry_over` ở hóa đơn sau, `remainingAmount` về 0; thu ở hóa đơn sau) → 409 `INVOICE_NOT_PAYABLE`. Hóa đơn đã `paid` không nhận thêm: muốn nhận thêm tiền thì ghi vào kỳ sau (trả thừa ở lần ghi cuối đã vào sổ học viên). 409 `INVOICE_NOT_PAYABLE` kèm `details` `{ status, remainingAmount }`. Có gửi `expectedRemainingAmount` thì kiểm dưới khóa hóa đơn, không khớp → 409 `CONFLICT_STALE`, không ghi gì, `details` `{ reason, status, remainingAmount }` theo số hiện tại: `claim_pending` (phụ huynh đã báo chuyển khoản, hóa đơn đang `pending_confirmation`) hoặc `remaining_changed` (số còn nợ đã khác). Phát lại khóa cũ đã thành công vẫn trả kết quả cũ dù số còn nợ đã đổi. `Idempotency-Key` bắt buộc: gửi lại cùng khóa khi request đầu đang chạy → 409 `IDEMPOTENCY_IN_PROGRESS`; bấm lặp khi mạng chập chờn trả lại đúng kết quả đã lưu, chỉ có MỘT thanh toán; cùng khóa khác nội dung → 422 `IDEMPOTENCY_KEY_REUSED`. Giới hạn 20 lần/phút/user (429 `RATE_LIMITED`). Số tiền là số nguyên đồng. Hóa đơn của tenant khác → 404.",
         "operationId": "payments_record",
         "parameters": [
           {
@@ -4996,7 +4996,7 @@
             }
           },
           "409": {
-            "description": "INVOICE_NOT_PAYABLE\n\nIDEMPOTENCY_IN_PROGRESS",
+            "description": "INVOICE_NOT_PAYABLE, CONFLICT_STALE\n\nIDEMPOTENCY_IN_PROGRESS",
             "content": {
               "application/json": {
                 "schema": {
@@ -6690,7 +6690,7 @@
     },
     "/v1/sessions/{id}/reschedule": {
       "post": {
-        "description": "Chỉ buổi `planned`: buổi đã dạy → 409 `CONFLICT_STALE`, buổi đã hủy → 409 `SESSION_CANCELLED`, buổi đã có điểm danh → 409 `SESSION_HAS_ATTENDANCE` (sửa điểm danh trước). `startsAt` ở quá khứ → 422 `VALIDATION_FAILED`. Ghi `schedule_changed` vào outbox, phụ huynh của lớp nhận thông báo (loại `schedule_changed`, `change = rescheduled`) trong ≤ 1 phút. Buổi của tenant khác → 404.",
+        "description": "Chỉ buổi `planned`: buổi đã dạy → 409 `CONFLICT_STALE`, buổi đã hủy → 409 `SESSION_CANCELLED`, buổi đã có điểm danh → 409 `SESSION_HAS_ATTENDANCE` (sửa điểm danh trước). `startsAt` ở quá khứ → 422 `VALIDATION_FAILED`. Ghi `schedule_changed` vào outbox, phụ huynh và học sinh của lớp nhận thông báo (loại `schedule_changed`, `change = rescheduled`) trong ≤ 1 phút. Buổi của tenant khác → 404.",
         "operationId": "schedule_reschedule",
         "parameters": [
           {
@@ -6799,7 +6799,7 @@
     },
     "/v1/sessions/{id}/cancel": {
       "post": {
-        "description": "Buổi đã có điểm danh (kể cả buổi đã dạy) → 409 `SESSION_HAS_ATTENDANCE`: app phải hướng dẫn giáo viên sửa điểm danh trước rồi mới hủy, không tự xóa điểm danh. Hủy buổi đã hủy → 200 với buổi hiện tại (idempotent, không gửi thông báo lần hai). Ghi `schedule_changed` (`change = cancelled`) vào outbox, phụ huynh của lớp nhận thông báo ≤ 1 phút. Buổi của tenant khác → 404.",
+        "description": "Buổi đã có điểm danh (kể cả buổi đã dạy) → 409 `SESSION_HAS_ATTENDANCE`: app phải hướng dẫn giáo viên sửa điểm danh trước rồi mới hủy, không tự xóa điểm danh. Hủy buổi đã hủy → 200 với buổi hiện tại (idempotent, không gửi thông báo lần hai). Ghi `schedule_changed` (`change = cancelled`) vào outbox, phụ huynh và học sinh của lớp nhận thông báo ≤ 1 phút. Buổi của tenant khác → 404.",
         "operationId": "schedule_cancel",
         "parameters": [
           {
@@ -6908,7 +6908,7 @@
     },
     "/v1/sessions/{id}/makeup": {
       "post": {
-        "description": "`id` là buổi gốc, phải đang `cancelled` (khác → 409 `CONFLICT_STALE`); mỗi buổi gốc có tối đa một buổi bù. Trả buổi mới `isMakeup = true`, `makeupOf = id`, cùng lớp và thời lượng gốc nếu không gửi `durationMin`. Ghi `schedule_changed` (`change = makeup`) vào outbox. AC3 (không tính thêm tiền) kiểm ở `billing`, Sprint 5.",
+        "description": "`id` là buổi gốc, phải đang `cancelled` (khác → 409 `CONFLICT_STALE`); mỗi buổi gốc có tối đa một buổi bù. Trả buổi mới `isMakeup = true`, `makeupOf = id`, cùng lớp và thời lượng gốc nếu không gửi `durationMin`. Ghi `schedule_changed` (`change = makeup`) vào outbox, phụ huynh và học sinh của lớp nhận thông báo ≤ 1 phút. AC3 (không tính thêm tiền) kiểm ở `billing`, Sprint 5.",
         "operationId": "schedule_makeup",
         "parameters": [
           {
@@ -16235,6 +16235,13 @@
           "note": {
             "type": "string",
             "maxLength": 300
+          },
+          "expectedRemainingAmount": {
+            "description": "Số còn nợ (`remainingAmount`) của hóa đơn mà người dùng đang thấy khi bấm lưu. Có gửi: số còn nợ hiện tại khác, hoặc hóa đơn đang `pending_confirmation` → 409 `CONFLICT_STALE`, không ghi gì. Bỏ trống: không kiểm",
+            "example": 1200000,
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100000000000
           }
         },
         "required": [

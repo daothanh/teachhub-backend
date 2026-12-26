@@ -335,6 +335,196 @@ describe('payments: ghi và hủy thanh toán', () => {
     });
   });
 
+  describe('expectedRemainingAmount: từ chối khi số nợ app đang thấy đã cũ', () => {
+    /** Mọi thứ một lần ghi thu có thể chạm tới, để so trước và sau khi bị từ chối. */
+    const snapshot = async (id: string) => ({
+      invoice: await inv(id),
+      counts: (
+        await q(
+          `select
+             (select count(*)::int from payments where invoice_id = $1) as payments,
+             (select count(*)::int from student_ledger where invoice_id = $1) as student_ledger,
+             (select count(*)::int from revenue_ledger r join payments p on p.id = r.payment_id where p.invoice_id = $1) as revenue_ledger,
+             (select count(*)::int from outbox_events where payload->>'invoiceId' = $1::text) as outbox,
+             (select count(*)::int from audit_logs where entity_id = $1) as audits`,
+          [id],
+        )
+      )[0],
+    });
+    const cash = (amount: number, expectedRemainingAmount?: number) => ({
+      amount,
+      method: 'cash',
+      expectedRemainingAmount,
+    });
+    const expectRejected = async (
+      id: string,
+      body: object,
+      code: string,
+      details: object,
+    ) => {
+      const before = await snapshot(id);
+      const key = randomUUID();
+      const r = await pay(A, id, body, key);
+      expect(r.statusCode, r.body).toBe(409);
+      expect(r.json()).toMatchObject({ code });
+      expect(r.json().details).toEqual(details);
+      expect(await snapshot(id)).toEqual(before);
+      expect(
+        await q(`select 1 from idempotency_keys where key = $1`, [key]),
+      ).toHaveLength(0);
+    };
+
+    it('khớp số còn nợ → ghi như thường (thu một phần, thu đủ, thu thừa)', async () => {
+      const { id } = await mkInvoice(A, 1_200_000);
+      const r1 = await pay(A, id, cash(500_000, 1_200_000));
+      expect(r1.statusCode, r1.body).toBe(201);
+      const r2 = await pay(A, id, cash(800_000, 700_000));
+      expect(r2.statusCode, r2.body).toBe(201);
+      expect(r2.json()).toMatchObject({
+        status: 'paid',
+        overpaidAmount: 100_000,
+      });
+    });
+
+    it('không còn thu được (nháp, đã hủy, đã thu đủ) → INVOICE_NOT_PAYABLE kèm status, remainingAmount, có hay không gửi trường', async () => {
+      const draft = await mkInvoice(A, 100_000, 'draft');
+      const voided = await mkInvoice(A, 100_000, 'void');
+      const paid = await mkInvoice(A, 100_000);
+      await pay(A, paid.id, cash(100_000));
+      for (const [id, status] of [
+        [draft.id, 'draft'],
+        [voided.id, 'void'],
+        [paid.id, 'paid'],
+      ] as const)
+        for (const expected of [undefined, 100_000])
+          await expectRejected(
+            id,
+            cash(1000, expected),
+            'INVOICE_NOT_PAYABLE',
+            { status, remainingAmount: 0 },
+          );
+    });
+
+    it('đang chờ xác nhận → claim_pending dù số khớp hay lệch, không ghi gì; không gửi trường thì vẫn ghi được', async () => {
+      const { id } = await mkInvoice(A, 1_200_000);
+      await q(
+        `update invoices set status = 'pending_confirmation' where id = $1`,
+        [id],
+      );
+      for (const expected of [1_200_000, 700_000])
+        await expectRejected(id, cash(1_200_000, expected), 'CONFLICT_STALE', {
+          reason: 'claim_pending',
+          status: 'pending_confirmation',
+          remainingAmount: 1_200_000,
+        });
+      const old = await pay(A, id, cash(1_200_000));
+      expect(old.statusCode, old.body).toBe(201);
+      expect(old.json().status).toBe('paid');
+    });
+
+    it('số còn nợ đã đổi (thu thêm, hoặc hủy khoản thu) → remaining_changed kèm số mới, không ghi gì; không gửi trường thì vẫn ghi được', async () => {
+      const { id } = await mkInvoice(A, 1_200_000);
+      const p = (await pay(A, id, cash(500_000))).json() as Res;
+      // Cả khi thu thừa: 1.200.000 > 700.000 sẽ thành trả thừa ở sổ nếu không chặn.
+      await expectRejected(id, cash(1_200_000, 1_200_000), 'CONFLICT_STALE', {
+        reason: 'remaining_changed',
+        status: 'partially_paid',
+        remainingAmount: 700_000,
+      });
+      await voidPay(A, p.payment.id, 'nhầm');
+      await expectRejected(id, cash(700_000, 700_000), 'CONFLICT_STALE', {
+        reason: 'remaining_changed',
+        status: 'issued',
+        remainingAmount: 1_200_000,
+      });
+      const old = await pay(A, id, cash(700_000));
+      expect(old.statusCode, old.body).toBe(201);
+    });
+
+    it('hai máy cùng gửi với cùng số nợ đang thấy (đủ/đủ, một phần/một phần, đủ/một phần) → đúng một khoản thu', async () => {
+      for (const [a, b] of [
+        [1_200_000, 1_200_000],
+        [500_000, 500_000],
+        [1_200_000, 500_000],
+      ] as const) {
+        const { id } = await mkInvoice(A, 1_200_000);
+        const rs = await Promise.all([
+          pay(A, id, cash(a, 1_200_000)),
+          pay(A, id, cash(b, 1_200_000)),
+        ]);
+        expect(rs.map((r) => r.statusCode).sort((x, y) => x - y)).toEqual([
+          201, 409,
+        ]);
+        const won = rs.find((r) => r.statusCode === 201)!.json() as Res;
+        const lost = rs.find((r) => r.statusCode === 409)!.json();
+        if (won.status === 'paid')
+          expect(lost).toMatchObject({
+            code: 'INVOICE_NOT_PAYABLE',
+            details: { status: 'paid', remainingAmount: 0 },
+          });
+        else
+          expect(lost).toMatchObject({
+            code: 'CONFLICT_STALE',
+            details: {
+              reason: 'remaining_changed',
+              status: 'partially_paid',
+              remainingAmount: 700_000,
+            },
+          });
+        expect((await snapshot(id)).counts).toMatchObject({
+          payments: 1,
+          student_ledger: 0,
+          revenue_ledger: 1,
+          outbox: 1,
+        });
+        expect(Number((await inv(id)).paid_amount)).toBe(won.paidAmount);
+      }
+    });
+
+    it('phát lại khóa cũ sau khi số nợ đổi → 201 kết quả cũ, không ghi thêm; khóa bị từ chối thì dùng lại được với số mới', async () => {
+      const { id } = await mkInvoice(A, 1_200_000);
+      const key = randomUUID();
+      const body = cash(500_000, 1_200_000);
+      const first = await pay(A, id, body, key);
+      expect(first.statusCode, first.body).toBe(201);
+      await pay(A, id, cash(200_000));
+      const before = await snapshot(id);
+      const again = await pay(A, id, body, key);
+      expect(again.statusCode, again.body).toBe(201);
+      expect(again.headers['idempotent-replayed']).toBe('true');
+      expect(again.json()).toEqual(first.json());
+      // Đổi số đang thấy là nội dung khác.
+      const reused = await pay(A, id, cash(500_000, 500_000), key);
+      expect(reused.statusCode).toBe(422);
+      expect(reused.json().code).toBe('IDEMPOTENCY_KEY_REUSED');
+      expect(await snapshot(id)).toEqual(before);
+
+      const k2 = randomUUID();
+      expect((await pay(A, id, body, k2)).statusCode).toBe(409);
+      const ok = await pay(A, id, cash(500_000, 500_000), k2);
+      expect(ok.statusCode, ok.body).toBe(201);
+      expect(ok.json().status).toBe('paid');
+    });
+
+    it('giá trị sai (0, âm, lẻ, chuỗi, null, quá trần) → 422, không ghi gì; tenant khác → 404 không lộ số nợ', async () => {
+      const { id } = await mkInvoice(A, 1_200_000);
+      const before = await snapshot(id);
+      for (const v of [0, -1, 1.5, '1200000', null, 100_000_000_001]) {
+        const r = await pay(A, id, {
+          amount: 1000,
+          method: 'cash',
+          expectedRemainingAmount: v,
+        });
+        expect(r.statusCode, String(v)).toBe(422);
+        expect(r.json().errors).toHaveProperty('expectedRemainingAmount');
+      }
+      const other = await pay(B, id, cash(1000, 1));
+      expect(other.statusCode).toBe(404);
+      expect(other.json().details).toBeUndefined();
+      expect(await snapshot(id)).toEqual(before);
+    });
+  });
+
   describe('AC-3: hủy thanh toán', () => {
     it('hủy lần thu cuối: về partially_paid, bút toán đảo ở sổ doanh thu, audit; hủy hết → issued', async () => {
       const { id } = await mkInvoice(A, 1_200_000);

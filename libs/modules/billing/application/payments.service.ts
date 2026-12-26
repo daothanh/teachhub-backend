@@ -61,7 +61,26 @@ export class PaymentsService {
       inv.carriedAmount,
     );
     if (!isPayable(inv.status) || (inv.carriedAmount > 0 && remaining === 0))
-      throw new AppException('INVOICE_NOT_PAYABLE');
+      // Mọi trạng thái vào đây đều không còn khoản nào thu được ở hóa đơn này.
+      throw new AppException('INVOICE_NOT_PAYABLE', {
+        status: inv.status,
+        remainingAmount: 0,
+      });
+    // Chỉ khi client gửi số còn nợ đang thấy; bản cũ và duyệt báo chuyển khoản không gửi nên giữ hành vi cũ.
+    if (body.expectedRemainingAmount !== undefined) {
+      const reason =
+        inv.status === 'pending_confirmation'
+          ? 'claim_pending'
+          : body.expectedRemainingAmount !== remaining
+            ? 'remaining_changed'
+            : null;
+      if (reason)
+        throw new AppException('CONFLICT_STALE', {
+          reason,
+          status: inv.status,
+          remainingAmount: remaining,
+        });
+    }
     // Ràng buộc DB: đã thu + đã chuyển ≤ tổng; kiểm trước để trả 422 thay vì lỗi 23514.
     if (inv.carriedAmount > 0 && body.amount > remaining)
       throw new AppException('VALIDATION_FAILED', undefined, {
