@@ -2,7 +2,7 @@ import { Injectable } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { and, desc, eq, isNull, sql } from 'drizzle-orm';
 import { AppException, type Env, secretKey, uuidv7 } from '@teachhub/core';
-import { guardians, invites, students, type Tx } from '@teachhub/db';
+import { guardians, invites, students, tenants, type Tx } from '@teachhub/db';
 import {
   generateShortCode,
   generateToken,
@@ -71,6 +71,7 @@ export class InvitesService {
     studentId: string,
     guardianId: string,
   ): Promise<InviteCreated> {
+    await this.lockTenant(tx, ctx.tenantId);
     // Khóa dòng phụ huynh: hai lần tạo song song cho cùng người xếp hàng, lần sau vô hiệu lần trước.
     const [g] = await tx
       .select({ id: guardians.id, userId: guardians.userId })
@@ -94,8 +95,8 @@ export class InvitesService {
     ctx: { tenantId: string; userId: string },
     inviteId: string,
   ): Promise<InviteCreated> {
-    // Đọc không khóa, rồi khóa phụ huynh trước lời mời: cùng thứ tự với `create`, redeem_invite và delete_account, tránh
-    // deadlock. Lời mời vừa được nhận song song thì phụ huynh đã có tài khoản, `issue` trả CONFLICT_STALE.
+    await this.lockTenant(tx, ctx.tenantId);
+    // Đọc không khóa, rồi khóa phụ huynh trước lời mời: cùng thứ tự với `create`, redeem_invite và delete_account. Lời mời vừa được nhận song song thì phụ huynh đã có tài khoản, `issue` trả CONFLICT_STALE.
     const old = await this.find(tx, ctx.tenantId, inviteId, false);
     if (old.status === 'used') throw new AppException('CONFLICT_STALE');
     const [g] = await tx
@@ -222,6 +223,19 @@ export class InvitesService {
       .returning();
     if (!row) throw new AppException('CONFLICT_STALE');
     return toInvite(row, new Date());
+  }
+
+  /**
+   * Khóa không gian trước phụ huynh, cùng thứ tự với delete_account: chèn lời mời đằng nào cũng cần khóa này (khóa ngoại), lấy
+   * sau phụ huynh thì deadlock. Không gian vừa bị xóa → 404.
+   */
+  private async lockTenant(tx: Tx, tenantId: string): Promise<void> {
+    const [row] = await tx
+      .select({ id: tenants.id })
+      .from(tenants)
+      .where(and(eq(tenants.id, tenantId), isNull(tenants.deletedAt)))
+      .for('key share');
+    if (!row) throw new AppException('NOT_FOUND');
   }
 
   private async find(

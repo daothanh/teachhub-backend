@@ -342,6 +342,75 @@ describe('lời mời phụ huynh và đồng ý điều khoản', () => {
       }
     });
 
+    it.each([
+      ['tạo', false],
+      ['gửi lại', false],
+      ['tạo', true],
+      ['gửi lại', true],
+    ])(
+      'song song với xóa tài khoản (khóa không gian trước, phụ huynh sau): %s không deadlock; không gian đã xóa (%s) → 404',
+      async (kind, deleted) => {
+        const C = await mkTeacher('Cô Xóa');
+        const s = await student(C, 1);
+        const g = s.guardians[0]!.id;
+        const inv = await invite(C, s.id, g);
+        const other = await t.worker.connect();
+        try {
+          // Đúng thứ tự khóa của app_private.delete_account.
+          await other.query('begin');
+          await other.query(`select 1 from tenants where id = $1 for update`, [
+            C.tenantId,
+          ]);
+          const req =
+            kind === 'tạo'
+              ? call(C.token, 'POST', `/students/${s.id}/invites`, {
+                  guardianId: g,
+                })
+              : call(C.token, 'POST', `/invites/${inv.id}/resend`);
+          const done = req.then((r) => r);
+          const deadline = Date.now() + 10_000;
+          while (
+            !(await t.worker.query(`select 1 from pg_locks where not granted`))
+              .rows.length
+          ) {
+            expect(Date.now(), 'phải chờ khóa không gian').toBeLessThan(
+              deadline,
+            );
+            await new Promise((r) => setTimeout(r, 20));
+          }
+          await other.query(`set local lock_timeout = '2s'`);
+          await other.query(
+            `update guardians set email = null where tenant_id = $1`,
+            [C.tenantId],
+          );
+          await other.query(
+            `update invites set status = 'revoked', revoked_at = now() where tenant_id = $1 and status = 'pending'`,
+            [C.tenantId],
+          );
+          if (deleted)
+            await other.query(
+              `update tenants set deleted_at = now() where id = $1`,
+              [C.tenantId],
+            );
+          await other.query('commit');
+          const r = await done;
+          expect(r.statusCode, r.body).toBe(deleted ? 404 : 201);
+          if (deleted) expect(r.json().code).toBe('NOT_FOUND');
+          expect(
+            (
+              await t.worker.query(
+                `select 1 from invites where tenant_id = $1 and status = 'pending'`,
+                [C.tenantId],
+              )
+            ).rows,
+          ).toHaveLength(deleted ? 0 : 1);
+        } finally {
+          await other.query('rollback');
+          other.release();
+        }
+      },
+    );
+
     it('A2: PATCH đổi SĐT phụ huynh thu hồi lời mời pending của người đó; chỉ đổi tên thì lời mời giữ nguyên', async () => {
       const s = await student(A, 2);
       // Thứ tự phụ huynh trả về không cố định: tách theo SĐT (bố có SĐT, mẹ không).
