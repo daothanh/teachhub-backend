@@ -6,7 +6,7 @@
 
 - `POST /invoices/{id}/void` với `createReplacementDraft = true` (trước đây 422) hủy hóa đơn và tạo bản nháp thay thế cho cùng kỳ trong một giao dịch: tính lại theo điểm danh, ghi danh, học phí hiện tại; không chép giảm trừ, phụ thu; chỉ khi đó là kỳ mới nhất của tenant. Phản hồi trả id ở `replacementInvoiceId`; gọi lại trên hóa đơn đã hủy cũng trả id này (có hay không cờ). Không cờ: chỉ hủy như trước.
 - 409 `CONFLICT_STALE` của endpoint này thêm `details.reason`: `not_issued` | `carry_over` (có hay không cờ), `already_void` | `newer_period` | `nothing_to_bill` | `over_limit` (chỉ khi có cờ). Bị từ chối thì hóa đơn giữ nguyên. `reason` thiếu (vd. phát lại khóa quá 10 phút) hoặc lạ: client dùng câu chung.
-- `InvoiceSummary` thêm `replacesInvoiceId` (null nếu không phải hóa đơn thay thế); `BillingPeriod` và `BillingPeriodDetail` thêm `replacementDraftCount` (bản nháp thay thế chưa gửi, tổng > 0). Client coi thiếu là null/0.
+- `InvoiceSummary` thêm `replacesInvoiceId` (null nếu không phải hóa đơn thay thế); `BillingPeriod` và `BillingPeriodDetail` thêm `replacementDraftCount` (bản nháp thay thế chưa gửi mà còn chốt được: tổng các dòng ngoài `carry_over` khác 0, kể cả hóa đơn 0 đ do số dư trả đủ; tính theo số liệu hiện tại). Client coi thiếu là null/0.
 - App mới gặp server cũ vẫn nhận 422 và hóa đơn chưa bị hủy: deploy backend trước. Không migration.
 
 ## Tab Học phí của giáo viên: danh sách báo chuyển khoản + "Nhắc ngay" (T11; chỉ thêm, không có thay đổi phá vỡ)

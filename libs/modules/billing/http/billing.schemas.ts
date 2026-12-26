@@ -117,7 +117,7 @@ export const billingPeriodSchema = z
     voidCount: z.int().min(0),
     replacementDraftCount: z.int().min(0).meta({
       description:
-        'Số bản nháp thay thế hóa đơn đã hủy (`replacesInvoiceId` khác null) còn chưa gửi và có tổng > 0; bản thay thế 0 đ không gửi được nên không đếm. Client coi thiếu là 0',
+        'Số bản nháp thay thế hóa đơn đã hủy (`replacesInvoiceId` khác null) chưa gửi mà còn chốt được: tổng các dòng ngoài `carry_over` khác 0, kể cả khi tổng hóa đơn 0 đ do số dư trả thừa trả đủ. Tính theo số liệu hiện tại, không phụ thuộc `status` của kỳ. Client coi thiếu là 0',
     }),
     draftTotalAmount: vndSchema('Tổng tiền các bản nháp'),
     issuedTotalAmount: vndSchema(

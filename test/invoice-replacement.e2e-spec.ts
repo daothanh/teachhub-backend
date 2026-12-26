@@ -918,22 +918,110 @@ describe('hủy hóa đơn kèm bản nháp thay thế', () => {
     ).toEqual([[DEC[0], -100_000]]);
   });
 
-  it('V21: B 0 đ → replacementDraftCount = 0; thêm phụ thu 50.000 đ → 1', async () => {
+  /** `replacementDraftCount` của kỳ 12 ở danh sách và ở chi tiết. */
+  const replacementCounts = async (w: World) => [
+    (await periodOf(w)).replacementDraftCount,
+    (
+      await ok<BillingPeriodDetail>(
+        w.who,
+        'GET',
+        `/billing-periods/${await periodId(w, '2026-12-01')}`,
+      )
+    ).replacementDraftCount,
+  ];
+
+  it('V21: B không có phát sinh → replacementDraftCount = 0; thêm phụ thu 50.000 đ → 1', async () => {
     const w = await world();
     const b = await zeroReplacement(w);
-    const count = async () => [
-      (await periodOf(w)).replacementDraftCount,
-      (
-        await ok<BillingPeriodDetail>(
-          w.who,
-          'GET',
-          `/billing-periods/${await periodId(w, '2026-12-01')}`,
-        )
-      ).replacementDraftCount,
-    ];
-    expect(await count()).toEqual([0, 0]);
+    expect(await replacementCounts(w)).toEqual([0, 0]);
     await adjust(w, b, 'surcharge', 50_000);
-    expect(await count()).toEqual([1, 1]);
+    expect(await replacementCounts(w)).toEqual([1, 1]);
+  });
+
+  it('V23: số dư trả thừa trả đủ B (0 đ, có phát sinh) vẫn đếm 1; kỳ 01 chốt trước dùng bớt số dư → B 200.000 đ, đếm 1; chốt B → đếm 0', async () => {
+    const w = await world({ dates: [...NOV, ...DEC, ...JAN] });
+    await job.run(CLOSE_NOV);
+    await issue(w, '2026-11-01');
+    const nov = await invoiceId(w, '2026-11-01');
+    const pay = async (amount: number) =>
+      (
+        await ok<{ payment: { id: string } }>(
+          w.who,
+          'POST',
+          `/invoices/${nov}/payments`,
+          { amount, method: 'cash' },
+          201,
+        )
+      ).payment.id;
+    const first = await pay(200_000);
+    const a = await issuedDec(w);
+    // Sau khi A đã phát hành (A không mang dòng chuyển kỳ) mới sửa khoản thu kỳ 11 thành trả thừa 1.000.000 đ.
+    await ok(w.who, 'POST', `/payments/${first}/void`, { reason: 'nhầm' });
+    await pay(1_200_000);
+    const balance = async () =>
+      (
+        await q(
+          `select coalesce(sum(debit - credit), 0)::int n from student_ledger where tenant_id = $1`,
+          [w.who.tenantId],
+        )
+      )[0].n;
+    expect(await balance()).toBe(-1_000_000);
+
+    const b = await replace(w, a);
+    expect((await get(w, b)).totalAmount).toBe(0);
+    expect((await periodOf(w)).status).toBe('drafting');
+    expect(await replacementCounts(w)).toEqual([1, 1]);
+
+    await job.run(CLOSE_JAN);
+    expect((await issue(w, '2027-01-01')).issuedCount).toBe(1);
+    expect(await balance()).toBe(-600_000);
+    expect((await get(w, b)).totalAmount).toBe(200_000);
+    expect(await replacementCounts(w)).toEqual([1, 1]);
+
+    expect((await issue(w, '2026-12-01', [b])).issuedCount).toBe(1);
+    expect(await get(w, b)).toMatchObject({
+      status: 'issued',
+      totalAmount: 200_000,
+    });
+    expect(await balance()).toBe(0);
+    expect(await replacementCounts(w)).toEqual([0, 0]);
+  });
+
+  it('V24: B 100.000 đ trừ điều chỉnh kỳ 11 -100.000 đ → phát sinh 0, đếm 0; kỳ 01 chốt trước lấy khoản điều chỉnh → B 100.000 đ, đếm 1 dù kỳ closed, chốt riêng được', async () => {
+    const w = await world({ dates: [...NOV, DEC[0]!, ...JAN] });
+    await job.run(CLOSE_NOV);
+    await issue(w, '2026-11-01');
+    await ok(
+      w.who,
+      'POST',
+      `/invoices/${await invoiceId(w, '2026-11-01')}/payments`,
+      { amount: 200_000, method: 'cash' },
+      201,
+    );
+    const a = await issuedDec(w);
+    await mark(w.sess.get(NOV[0]!)!, w.students[0]!, 'excused');
+    const b = await replace(w, a);
+    expect((await get(w, b)).lines.map((l) => [l.kind, l.amount])).toEqual([
+      ['session', 100_000],
+      ['prev_adjustment', -100_000],
+    ]);
+    expect((await periodOf(w)).status).toBe('closed');
+    expect(await replacementCounts(w)).toEqual([0, 0]);
+
+    await job.run(CLOSE_JAN);
+    await issue(w, '2027-01-01');
+    expect((await get(w, await invoiceId(w, '2027-01-01'))).totalAmount).toBe(
+      300_000,
+    );
+    expect((await get(w, b)).totalAmount).toBe(100_000);
+    expect((await periodOf(w)).status).toBe('closed');
+    expect(await replacementCounts(w)).toEqual([1, 1]);
+    expect((await issue(w, '2026-12-01', [b])).issuedCount).toBe(1);
+    expect(await get(w, b)).toMatchObject({
+      status: 'issued',
+      totalAmount: 100_000,
+    });
+    expect(await replacementCounts(w)).toEqual([0, 0]);
   });
 
   it('V22: B 0 đ để nguyên, sửa 1 buổi thành có mặt → kỳ 01 không có prev_adjustment cho buổi đó (giới hạn đã biết)', async () => {

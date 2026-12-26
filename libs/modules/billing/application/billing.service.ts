@@ -117,6 +117,14 @@ export class BillingService {
       tenantId,
       rows.map((r) => r.id),
     );
+    // Bản thay thế còn chốt được hay không đổi theo số dư và điều chỉnh hiện tại: tính lại, chỉ cho kỳ có bản nháp thay thế.
+    for (const r of rows) {
+      const st = stats.get(r.id);
+      if (st?.replacementDraftCount)
+        st.replacementDraftCount = issuableReplacements(
+          await this.liveDraftTotals(tx, tenantId, r.id, r.periodMonth),
+        );
+    }
     return paginated(
       rows.map((r) => toPeriod(r, stats.get(r.id))),
       cnt?.n ?? 0,
@@ -138,16 +146,13 @@ export class BillingService {
       );
     if (!row) throw new AppException('NOT_FOUND');
     const stats = await this.stats(tx, tenantId, [id]);
-    // Bản nháp: tổng xem trước tính lại theo số liệu hiện tại (hóa đơn cũ có thể vừa được thu); listPeriods giữ số lưu lúc
+    // Bản nháp: tổng xem trước tính lại theo số liệu hiện tại (hóa đơn cũ có thể vừa được thu); listPeriods giữ tổng lưu lúc
     // tạo/điều chỉnh/phát hành (shortcut: không tính lại cho cả trang kỳ).
     const live = await this.liveDraftTotals(tx, tenantId, id, row.periodMonth);
     const st = stats.get(id);
     if (st) {
-      const drafts = [...live.values()];
-      st.draftTotalAmount = drafts.reduce((n, d) => n + d.total, 0);
-      st.replacementDraftCount = drafts.filter(
-        (d) => d.replacement && d.total > 0,
-      ).length;
+      st.draftTotalAmount = [...live.values()].reduce((n, d) => n + d.total, 0);
+      st.replacementDraftCount = issuableReplacements(live);
     }
 
     const where = and(
@@ -936,13 +941,13 @@ export class BillingService {
     };
   }
 
-  /** Tổng xem trước hiện tại của mọi bản nháp trong kỳ: max(0, Σ dòng ngoài carry_over + số dư chuyển kỳ hiện tại); có phải bản thay thế không. */
+  /** Tổng xem trước hiện tại của mọi bản nháp trong kỳ: max(0, Σ dòng ngoài carry_over + số dư chuyển kỳ hiện tại); có phải bản thay thế, có chốt được không. */
   private async liveDraftTotals(
     tx: Tx,
     tenantId: string,
     periodId: string,
     periodMonth: string,
-  ): Promise<Map<string, { total: number; replacement: boolean }>> {
+  ): Promise<Map<string, LiveDraft>> {
     const drafts = await tx
       .select({
         id: invoices.id,
@@ -961,18 +966,13 @@ export class BillingService {
     return new Map(
       drafts.map((d) => {
         const pv = previews.get(d.id)!;
-        return [
-          d.id,
-          {
-            total: planCarryOver(pv.charges, pv.carry).total,
-            replacement: d.replaces !== null,
-          },
-        ];
+        const { total, issuable } = planCarryOver(pv.charges, pv.carry);
+        return [d.id, { total, issuable, replacement: d.replaces !== null }];
       }),
     );
   }
 
-  /** Số hóa đơn và tổng tiền theo trạng thái của các kỳ cho trước. */
+  /** Số hóa đơn và tổng tiền theo trạng thái của các kỳ cho trước; `replacementDraftCount` gồm cả bản chưa chốt được, nơi gọi tính lại. */
   private async stats(tx: Tx, tenantId: string, periodIds: string[]) {
     const out = new Map<string, Stats>();
     if (!periodIds.length) return out;
@@ -982,7 +982,7 @@ export class BillingService {
         draftCount: sql<number>`count(*) filter (where ${invoices.status} = 'draft')::int`,
         issuedCount: sql<number>`count(*) filter (where ${invoices.status} not in ('draft', 'void'))::int`,
         voidCount: sql<number>`count(*) filter (where ${invoices.status} = 'void')::int`,
-        replacementDraftCount: sql<number>`count(*) filter (where ${invoices.status} = 'draft' and ${invoices.replacesInvoiceId} is not null and ${invoices.totalAmount} > 0)::int`,
+        replacementDraftCount: sql<number>`count(*) filter (where ${invoices.status} = 'draft' and ${invoices.replacesInvoiceId} is not null)::int`,
         draftTotalAmount: sql<number>`coalesce(sum(${invoices.totalAmount}) filter (where ${invoices.status} = 'draft'), 0)::bigint`,
         issuedTotalAmount: sql<number>`coalesce(sum(${invoices.totalAmount}) filter (where ${invoices.status} not in ('draft', 'void')), 0)::bigint`,
       })
@@ -1009,6 +1009,16 @@ export class BillingService {
     return out;
   }
 }
+
+interface LiveDraft {
+  total: number;
+  issuable: boolean;
+  replacement: boolean;
+}
+
+/** Số bản nháp thay thế còn chốt được (cùng `issuable` với `issue()`), kể cả tổng 0 đ do số dư trả đủ. */
+const issuableReplacements = (live: ReadonlyMap<string, LiveDraft>): number =>
+  [...live.values()].filter((d) => d.replacement && d.issuable).length;
 
 type Stats = Pick<
   BillingPeriod,
