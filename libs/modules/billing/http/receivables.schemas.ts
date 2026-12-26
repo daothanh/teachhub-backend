@@ -29,6 +29,10 @@ export const receivablesQuerySchema = pageQuerySchema.extend({
     description:
       'Chỉ học viên thuộc nhóm tuổi nợ này. Riêng `summary` không lọc theo tham số này (nó là trục chia nhóm) để thanh nhóm vẫn đủ ba số; `summary` tính theo đúng `classId` và `q` đang áp',
   }),
+  overdue: z.literal('true').optional().meta({
+    description:
+      '`true` = chỉ học viên có `overdueDays` > 0, thuộc mọi nhóm tuổi nợ, gồm cả hóa đơn đang chờ xác nhận chuyển khoản. Kết hợp được với `agingBucket`, `classId`, `q`; bỏ trống = không lọc; giá trị khác → 422. Riêng `summary` không lọc theo tham số này',
+  }),
   q: z.string().trim().min(2).max(100).optional().meta({
     description:
       'Tìm theo họ tên học viên, không phân biệt dấu (như `GET /students?q=`)',
@@ -79,6 +83,15 @@ export const receivablesSchema = paginatedSchema(receivableRowSchema)
       buckets: z.array(agingSummarySchema).meta({
         description: 'Luôn đủ ba nhóm theo thứ tự `0-30`, `31-60`, `over-60`',
       }),
+      overdue: z
+        .object({
+          studentCount: z.int().min(0),
+          totalAmount: vndSchema('Tổng nợ ròng của các học viên quá hạn'),
+        })
+        .meta({
+          description:
+            'Học viên có `overdueDays` > 0 (cùng luật với `overdue=true`), theo `classId` và `q` đang áp, không theo `agingBucket` hay `overdue`',
+        }),
     }),
   })
   .meta({
@@ -108,6 +121,7 @@ export const receivablesSchema = paginatedSchema(receivableRowSchema)
           { agingBucket: '31-60', studentCount: 0, totalAmount: 0 },
           { agingBucket: 'over-60', studentCount: 0, totalAmount: 0 },
         ],
+        overdue: { studentCount: 1, totalAmount: 700000 },
       },
     },
   });
@@ -123,10 +137,17 @@ export const receivableInvoiceSchema = z
     status: invoiceStatusSchema,
     totalAmount: vndSchema('VND'),
     paidAmount: vndSchema('Σ thanh toán chưa hủy'),
+    carriedAmount: vndSchema(
+      'Phần còn nợ đã chuyển sang hóa đơn kỳ sau; 0 nếu chưa chuyển. Không còn tính vào `remainingAmount`',
+    ),
     remainingAmount: vndSchema(
       'max(0, `totalAmount` − `paidAmount` − phần nợ đã chuyển sang hóa đơn kỳ sau)',
     ),
     dueDate: z.iso.date(),
+    issuedAt: z.iso.datetime({ offset: true }).meta({
+      description:
+        'Lúc phát hành, theo múi giờ tenant; ngày thu của `POST /invoices/{id}/payments` không được trước ngày này',
+    }),
   })
   .meta({ id: 'ReceivableInvoice' });
 
@@ -170,6 +191,18 @@ export const studentReceivableHistorySchema = z
     ledgerBalanceAmount: signedVndSchema(
       'Số dư sổ học viên (`GET /students/{id}/ledger`): dương = nợ cũ chưa vào hóa đơn, âm = trả thừa',
     ),
+    oldestDueDate: z.iso.date().nullable().meta({
+      description:
+        'Hạn gốc của khoản nợ cũ nhất còn lại, bằng `oldestDueDate` của học viên ở `GET /receivables`; có thể sớm hơn hạn mọi hóa đơn còn nợ khi nợ được chuyển kỳ. Null khi `outstandingAmount` = 0',
+    }),
+    overdueDays: z.int().min(0).meta({
+      description:
+        'Số ngày quá hạn tính từ `oldestDueDate`; 0 khi chưa tới hạn hoặc hết nợ',
+    }),
+    tenantDunningEnabled: z.boolean().meta({
+      description:
+        'Công tắc nhắc nợ tự động của cả tenant (`enabled` của `GET /tenant/settings/dunning`). Chỉ nhắc tự động khi trường này và `dunningEnabled` cùng `true`',
+    }),
     dunningEnabled: z.boolean().meta({
       description:
         'Học viên có được nhắc nợ không (khớp `studentDunningEnabled` của `PUT /enrollments/{id}/dunning`)',

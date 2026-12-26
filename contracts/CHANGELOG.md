@@ -2,6 +2,23 @@
 
 `contracts/openapi.json` sinh từ schema zod bằng `pnpm openapi:gen`; file này ghi endpoint thêm mới theo sprint. Chỉ thêm, không đổi endpoint cũ (CI chặn bằng `oasdiff`).
 
+## Lọc quá hạn ở danh sách công nợ (T11, US-8.3; chỉ thêm, không có thay đổi phá vỡ)
+
+- `GET /receivables` nhận thêm `overdue=true` (tùy chọn; giá trị khác → 422): chỉ học viên có `overdueDays` > 0, kết hợp được với `agingBucket`, `classId`, `q`; `total` đếm sau khi lọc.
+- `summary` thêm `overdue` `{ studentCount, totalAmount }`: theo `classId` và `q`, không theo `agingBucket` hay `overdue`. Dùng chung cho dòng "Học sinh quá hạn" ở Hôm nay và chip Quá hạn.
+- `sortField=studentName` sắp theo bảng chữ cái tiếng Việt (Đ sau D, không phân biệt hoa thường); trước đây chữ có dấu có thể đứng sau Z.
+- Server bản cũ bỏ qua `overdue` và trả đủ danh sách, `summary` không có `overdue`: deploy backend trước app; client coi `summary.overdue` là có thể thiếu. Không migration.
+
+## Hạn gốc, ngày phát hành ở công nợ của một học viên (T11, US-8.3; chỉ thêm, không có thay đổi phá vỡ)
+
+- `GET /receivables/{studentId}` (và `receivables` trong `GET /students/{id}`) thêm `oldestDueDate` (null khi `outstandingAmount` = 0), `overdueDays`: luôn bằng số ở dòng của học viên trong `GET /receivables`; `tenantDunningEnabled`: công tắc nhắc nợ tự động của tenant, tách với `dunningEnabled` của học viên.
+- Mỗi `invoices[]` thêm `issuedAt` (múi giờ tenant) và `carriedAmount`.
+- Server bản cũ chưa trả các trường này: client coi là có thể thiếu. Không migration.
+
+## Khai mã lỗi khi duyệt báo chuyển khoản (US-7.7; chỉ sửa tài liệu)
+
+- `POST /payment-claims/{id}/resolve` khai thêm 409 `INVOICE_NOT_PAYABLE` (`details` `{ status, remainingAmount }`): `confirm` khi hóa đơn không còn khoản nào thu được. Hành vi đã có từ trước, lần báo vẫn `pending`.
+
 ## Link mời mở được trang web: `/i/#t=` (Đợt 1; không đổi schema)
 
 - `InviteCreated.url` đổi từ `https://dayhoc.app/i#t=<token>` thành `https://dayhoc.app/i/#t=<token>`: `/i` trả 404, còn trang landing và AASA khớp `/i/`. Client dán link phải nhận cả hai dạng vì link cũ còn hạn tới 7 ngày.

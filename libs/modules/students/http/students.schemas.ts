@@ -223,6 +223,9 @@ const studentProfileExample = {
     outstandingAmount: 700000,
     invoiceOutstandingAmount: 700000,
     ledgerBalanceAmount: 0,
+    oldestDueDate: '2027-01-10',
+    overdueDays: 12,
+    tenantDunningEnabled: true,
     dunningEnabled: true,
     enrollments: [
       {
@@ -259,7 +262,8 @@ export const studentProfileSchema = z
     }),
     guardians: z.array(guardianSchema),
     enrollments: z.array(studentProfileEnrollmentSchema).meta({
-      description: 'Ghi danh hiện tại và đã qua (lịch sử chuyển lớp); mới nhất trước',
+      description:
+        'Ghi danh hiện tại và đã qua (lịch sử chuyển lớp); mới nhất trước',
     }),
     statusHistory: z.array(studentStatusChangeSchema).meta({
       description: 'Lịch sử đổi trạng thái; mới nhất trước',

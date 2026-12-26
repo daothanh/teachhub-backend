@@ -44,7 +44,7 @@ export class ReceivablesController {
     summary: 'Công nợ và tuổi nợ theo học viên (T11, US-8.3)',
     description:
       'Mỗi dòng một học viên còn nợ: tên, lớp, số nợ, nhóm tuổi nợ 0–30 / 31–60 / > 60 ngày tính từ hạn thanh toán của hóa đơn cũ nhất còn nợ (US-8.3 AC1). Mặc định sắp theo số nợ giảm dần, `summary` có tổng theo từng nhóm (AC2). ' +
-      'Lọc: `agingBucket` (`0-30`, `31-60`, `over-60`), `classId`, `q` (tên học viên, không dấu); `summary` tính theo `classId` và `q` đang áp, không theo `agingBucket`; sắp: `sortField` (`amount`, `overdueDays`, `studentName`), `sortOrder`; phân trang offset `page`, `pageSize`. Giá trị ngoài danh sách → 422 `VALIDATION_FAILED`. Số tiền là số nguyên đồng. Mở một dòng bằng `GET /receivables/{studentId}`.',
+      'Lọc: `agingBucket` (`0-30`, `31-60`, `over-60`), `classId`, `q` (tên học viên, không dấu), `overdue=true` (chỉ học viên quá hạn); `summary` tính theo `classId` và `q` đang áp, không theo `agingBucket` và `overdue`; sắp: `sortField` (`amount`, `overdueDays`, `studentName` theo bảng chữ cái tiếng Việt), `sortOrder`; phân trang offset `page`, `pageSize`. Giá trị ngoài danh sách → 422 `VALIDATION_FAILED`. Số tiền là số nguyên đồng. Mở một dòng bằng `GET /receivables/{studentId}`.',
   })
   @ApiOkResponse({ standardSchema: receivablesSchema })
   @ApiErrors('VALIDATION_FAILED')
@@ -62,7 +62,7 @@ export class ReceivablesController {
     summary:
       'Lịch sử hóa đơn, thanh toán, nhắc nợ của một học viên (T11, US-8.3 AC3)',
     description:
-      'Gồm nợ hiện tại, số dư sổ học viên, trạng thái nhắc nợ và các ghi danh đang mở (để bật/tắt nhắc), kèm hóa đơn đã phát hành, thanh toán và lời nhắc mới nhất. Học viên của tenant khác hoặc không tồn tại → 404; học viên hết nợ vẫn xem được (`outstandingAmount = 0`).',
+      'Gồm nợ hiện tại, hạn gốc và số ngày quá hạn (cùng luật với `GET /receivables`), số dư sổ học viên, trạng thái nhắc nợ (cả tenant và riêng học viên) và các ghi danh đang mở (để bật/tắt nhắc), kèm hóa đơn đã phát hành, thanh toán và lời nhắc mới nhất. Học viên của tenant khác hoặc không tồn tại → 404; học viên hết nợ vẫn xem được (`outstandingAmount = 0`).',
   })
   @ApiOkResponse({ standardSchema: studentReceivableHistorySchema })
   @ApiErrors('NOT_FOUND')

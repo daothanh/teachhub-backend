@@ -1,5 +1,5 @@
 import { Injectable } from '@nestjs/common';
-import { and, desc, eq, inArray, isNull, ne, sql } from 'drizzle-orm';
+import { and, desc, eq, inArray, isNull, ne, sql, type SQL } from 'drizzle-orm';
 import { AppException, paginated, toLimitOffset } from '@teachhub/core';
 import {
   billingPeriods,
@@ -41,13 +41,16 @@ const escapeLike = (v: string) => v.replace(/[\\%_]/g, '\\$&');
 export class ReceivablesService {
   constructor(private readonly dunning: DunningService) {}
 
-  async list(
-    tx: Tx,
+  /**
+   * CTE `base`: một dòng mỗi học viên còn nợ, tuổi nợ tính từ hạn của hóa đơn cũ nhất còn nợ (`today` theo múi giờ tenant). Danh sách và màn học viên (`studentId`) cùng dùng để hạn, tuổi nợ không lệch luật.
+   */
+  private debtBase(
     tenantId: string,
-    q: ReceivablesQuery,
-  ): Promise<Receivables> {
-    const tz = await this.timezone(tx, tenantId);
-    const today = localDate(new Date(), tz);
+    today: string,
+    q: Pick<ReceivablesQuery, 'classId' | 'q'> & { studentId?: string },
+  ) {
+    const only = (col: SQL) =>
+      q.studentId ? sql`and ${col} = ${q.studentId}::uuid` : sql``;
     const filters = [
       q.classId
         ? sql`and exists (select 1 from enrollments e where e.tenant_id = ${tenantId}::uuid and e.student_id = d.student_id
@@ -57,17 +60,16 @@ export class ReceivablesService {
         ? sql`and s.full_name_unaccent like '%' || lower(app_private.f_unaccent(${escapeLike(q.q)})) || '%'`
         : sql``,
     ];
-    // Một dòng mỗi học viên còn nợ; tuổi nợ tính từ hạn của hóa đơn cũ nhất còn nợ (múi giờ tenant).
-    const base = sql`
+    return sql`
       with inv as (
         select i.student_id, i.id, ${debtDueDate(sql`i`, sql`p`)} as due,
                (i.total_amount - i.paid_amount - i.carried_amount) as rem
           from invoices i join billing_periods p on p.tenant_id = i.tenant_id and p.id = i.period_id
          where i.tenant_id = ${tenantId}::uuid and i.status in ${OPEN}
-           and i.total_amount - i.paid_amount - i.carried_amount > 0
+           and i.total_amount - i.paid_amount - i.carried_amount > 0 ${only(sql`i.student_id`)}
       ), led0 as (
         select l.student_id, sum(l.debit - l.credit)::bigint as balance
-          from student_ledger l where l.tenant_id = ${tenantId}::uuid
+          from student_ledger l where l.tenant_id = ${tenantId}::uuid ${only(sql`l.student_id`)}
          group by l.student_id
       ), fifo as (
         -- Số dư sổ âm (trả thừa) bù vào hóa đơn cũ nhất trước (hạn, rồi id); phần còn nợ sau bù mới tính tuổi nợ và số hóa đơn.
@@ -84,7 +86,7 @@ export class ReceivablesService {
                min(due) filter (where after > 0) as due
           from left_inv group by student_id      ), led as (
         select l.student_id, sum(l.debit - l.credit)::bigint as balance
-          from student_ledger l where l.tenant_id = ${tenantId}::uuid
+          from student_ledger l where l.tenant_id = ${tenantId}::uuid ${only(sql`l.student_id`)}
          group by l.student_id
       ), last_issue as (
         select i.student_id, max(i.issued_at) as at
@@ -128,9 +130,27 @@ export class ReceivablesService {
           from debt d join students s on s.tenant_id = ${tenantId}::uuid and s.id = d.student_id
          where true ${sql.join(filters, sql` `)}
       )`;
+  }
+
+  async list(
+    tx: Tx,
+    tenantId: string,
+    q: ReceivablesQuery,
+  ): Promise<Receivables> {
+    const tz = await this.timezone(tx, tenantId);
+    const base = this.debtBase(tenantId, localDate(new Date(), tz), q);
     const summaryRows = (
-      await tx.execute<{ bucket: string; n: number; total: string }>(
-        sql`${base} select bucket, count(*)::int as n, sum(amount)::text as total from base group by bucket`,
+      await tx.execute<{
+        bucket: string;
+        n: number;
+        total: string;
+        late_n: number;
+        late_total: string;
+      }>(
+        sql`${base} select bucket, count(*)::int as n, sum(amount)::text as total,
+              (count(*) filter (where overdue > 0))::int as late_n,
+              coalesce(sum(amount) filter (where overdue > 0), 0)::text as late_total
+            from base group by bucket`,
       )
     ).rows;
     const buckets = BUCKETS.map((b) => {
@@ -142,13 +162,12 @@ export class ReceivablesService {
       };
     });
 
-    const bucketWhere = q.agingBucket
-      ? sql`where bucket = ${q.agingBucket}`
-      : sql``;
+    const where = sql`where true ${q.agingBucket ? sql`and bucket = ${q.agingBucket}` : sql``}
+      ${q.overdue ? sql`and overdue > 0` : sql``}`;
     const dir = q.sortOrder === 'asc' ? sql`asc` : sql`desc`;
     const order =
       q.sortField === 'studentName'
-        ? sql`lower(full_name) ${dir}`
+        ? sql`full_name collate "vi-x-icu" ${dir}`
         : q.sortField === 'overdueDays'
           ? sql`overdue ${dir}`
           : sql`amount ${dir}`;
@@ -163,13 +182,13 @@ export class ReceivablesService {
         overdue: number;
         bucket: Receivables['items'][number]['agingBucket'];
       }>(
-        sql`${base} select * from base ${bucketWhere} order by ${order}, student_id limit ${limit} offset ${offset}`,
+        sql`${base} select * from base ${where} order by ${order}, student_id limit ${limit} offset ${offset}`,
       )
     ).rows;
-    // Tổng số dòng = Σ studentCount của nhóm được lọc (summary đã đếm theo cùng classId/q).
-    const total = buckets
-      .filter((b) => !q.agingBucket || b.agingBucket === q.agingBucket)
-      .reduce((n, b) => n + b.studentCount, 0);
+    // Tổng số dòng = Σ số học viên của nhóm được lọc (summary đã đếm theo cùng classId/q).
+    const total = summaryRows
+      .filter((r) => !q.agingBucket || r.bucket === q.agingBucket)
+      .reduce((n, r) => n + (q.overdue ? r.late_n : r.n), 0);
 
     const classNames = new Map<string, string[]>();
     if (page.length) {
@@ -218,6 +237,13 @@ export class ReceivablesService {
       summary: {
         totalAmount: buckets.reduce((n, b) => n + b.totalAmount, 0),
         buckets,
+        overdue: {
+          studentCount: summaryRows.reduce((n, r) => n + r.late_n, 0),
+          totalAmount: summaryRows.reduce(
+            (n, r) => n + Number(r.late_total),
+            0,
+          ),
+        },
       },
     };
   }
@@ -262,6 +288,11 @@ export class ReceivablesService {
       .filter((r) => OPEN_STATUSES.includes(r.i.status))
       .reduce((n, r) => n + remaining(r), 0);
     const outstanding = Math.max(0, invoiceOutstanding + balance);
+    const [debt] = (
+      await tx.execute<{ oldest_due: string; overdue: number }>(
+        sql`${this.debtBase(tenantId, localDate(new Date(), tz), { studentId })} select oldest_due, overdue from base`,
+      )
+    ).rows;
     const code = new Map(invRows.map((r) => [r.i.id, r.i.code]));
 
     const payRows = invRows.length
@@ -310,6 +341,9 @@ export class ReceivablesService {
       outstandingAmount: outstanding,
       invoiceOutstandingAmount: invoiceOutstanding,
       ledgerBalanceAmount: balance,
+      oldestDueDate: debt?.oldest_due ?? null,
+      overdueDays: debt?.overdue ?? 0,
+      tenantDunningEnabled: reminders.tenantEnabled,
       dunningEnabled: reminders.enabled,
       enrollments: enr,
       invoices: invRows.slice(0, 24).map((r) => ({
@@ -320,8 +354,10 @@ export class ReceivablesService {
           .status as StudentReceivableHistory['invoices'][number]['status'],
         totalAmount: r.i.totalAmount,
         paidAmount: r.i.paidAmount,
+        carriedAmount: r.i.carriedAmount,
         remainingAmount: remaining(r),
         dueDate: r.dueDate,
+        issuedAt: formatInZone(r.i.issuedAt!, tz),
       })),
       payments: payRows.map((p) => ({
         ...toPayment(p, tz),
