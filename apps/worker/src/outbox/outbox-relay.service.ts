@@ -189,11 +189,14 @@ export class OutboxRelayService
           where dispatched_at is null and failed_at is null and next_attempt_at <= now()
           order by next_attempt_at, id
           limit ${limit}
-          for update skip locked)
+          for update skip locked),
+        u as (
         update outbox_events o
            set next_attempt_at = now() + ${this.leaseMs} * interval '1 millisecond'
           from c where o.id = c.id
-        returning o.id, o.tenant_id, o.type, o.payload, o.attempts`);
+        returning o.id, o.tenant_id, o.type, o.payload, o.attempts)
+        -- RETURNING không bảo đảm thứ tự; id là UUIDv7 nên xếp theo id là theo thứ tự ghi trong lô.
+        select * from u order by id`);
       return r.rows;
     });
   }
