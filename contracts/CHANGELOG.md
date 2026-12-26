@@ -2,6 +2,13 @@
 
 `contracts/openapi.json` sinh từ schema zod bằng `pnpm openapi:gen`; file này ghi endpoint thêm mới theo sprint. Chỉ thêm, không đổi endpoint cũ (CI chặn bằng `oasdiff`).
 
+## Thông báo đổi lịch tới phụ huynh và học sinh (US-2.2 AC1, US-6.1; không đổi schema, không migration)
+
+- Dời, hủy, tạo buổi bù giờ tạo thông báo `schedule_changed` (trước đây worker chỉ ghi log) cho phụ huynh đã kích hoạt và tài khoản học sinh của học viên đang ở lớp, kèm push chữ chung. Payload đúng như đã khai: `{ classId, className, sessionId, change, sessionStartsAt, previousStartsAt, reason }`; mỗi người một tin dù có nhiều con cùng lớp.
+- `notificationSettings.schedule = false` có hiệu lực: không tạo thông báo, không push, không gửi bù khi bật lại.
+- Giờ yên lặng: giờ cũ hoặc giờ mới của buổi nằm trong 24 giờ tới thì `urgency = urgent`, gửi ngay; còn lại `normal`, hoãn tới hết khung.
+- Đổi liên tiếp: mỗi lần đổi một tin; sự kiện mà buổi đã đổi tiếp trước khi worker xử lý thì bỏ qua. Diff `openapi.json` chỉ là mô tả của ba endpoint đổi lịch.
+
 ## Hủy hóa đơn kèm bản nháp thay thế (issue #239, US-7.3 AC4; chỉ thêm, không có thay đổi phá vỡ)
 
 - `POST /invoices/{id}/void` với `createReplacementDraft = true` (trước đây 422) hủy hóa đơn và tạo bản nháp thay thế cho cùng kỳ trong một giao dịch: tính lại theo điểm danh, ghi danh, học phí hiện tại; không chép giảm trừ, phụ thu; chỉ khi đó là kỳ mới nhất của tenant. Phản hồi trả id ở `replacementInvoiceId`; gọi lại trên hóa đơn đã hủy cũng trả id này (có hay không cờ). Không cờ: chỉ hủy như trước.
