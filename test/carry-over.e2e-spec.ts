@@ -1546,6 +1546,285 @@ describe('carry-over: chuyển kỳ lúc phát hành, sổ học viên, công n�
     ).rejects.toThrow(/INVOICE_IMMUTABLE/);
   });
 
+  // BE2-1: tuổi nợ của phần nợ nằm ở sổ chỉ theo khoản còn nợ sau bù trừ, không theo khoản đã trả hay đã chuyển kỳ.
+  describe('tuổi nợ theo phần nợ còn lại ở sổ', () => {
+    const [M12, M1, M2, M3, M4, M5] = [
+      '2026-12-01',
+      '2027-01-01',
+      '2027-02-01',
+      '2027-03-01',
+      '2027-04-01',
+      '2027-05-01',
+    ] as const;
+    /** Tenant riêng một học viên; hóa đơn phát hành qua API nên sổ do chính service ghi. */
+    const world = async () => {
+      const s = await seedTenant(t.worker);
+      const who: Who = { ...s, token: await t.tokenFor(s.userId) };
+      const sid = randomUUID();
+      await q(
+        `insert into payout_accounts (id, tenant_id, bank_bin, account_no, account_name, is_primary) values ($1, $2, '970436', '0000000000', 'GV', true)`,
+        [randomUUID(), who.tenantId],
+      );
+      await addStudent(who, sid, 'Vũ Mai');
+      const ok = async (url: string, body: object, status = 200) => {
+        const r = await call(who, 'POST', url, body);
+        expect(r.statusCode, r.body).toBe(status);
+        return r.json();
+      };
+      return {
+        who,
+        sid,
+        ok,
+        /** Tạo nháp kỳ `month`, hạn cách đây `dueAgo` ngày (âm = chưa tới), rồi phát hành. */
+        issue: async (month: string, dueAgo: number, amount: number) => {
+          const [period, inv] = [randomUUID(), randomUUID()];
+          await q(
+            `insert into billing_periods (id, tenant_id, period_month, close_date, due_date) values ($1, $2, $3, $4, $4)`,
+            [period, who.tenantId, month, shift(dueAgo)],
+          );
+          await q(
+            `insert into invoices (id, tenant_id, period_id, student_id, total_amount) values ($1, $2, $3, $4, $5)`,
+            [inv, who.tenantId, period, sid, amount],
+          );
+          await q(
+            `insert into invoice_lines (id, tenant_id, invoice_id, position, kind, description, amount) values ($1, $2, $3, 1, 'monthly', 'Học phí tháng', $4)`,
+            [randomUUID(), who.tenantId, inv, amount],
+          );
+          await ok(`/billing-periods/${period}/issue`, { invoiceIds: [inv] });
+          return { id: inv, period };
+        },
+        pay: async (inv: { id: string }, amount: number): Promise<string> =>
+          (
+            await ok(
+              `/invoices/${inv.id}/payments`,
+              { amount, method: 'cash' },
+              201,
+            )
+          ).payment.id,
+        voidPay: (paymentId: string) =>
+          ok(`/payments/${paymentId}/void`, { reason: 'ghi nhầm' }),
+        /** Dòng duy nhất ở `/receivables` và nhóm tuổi nợ trong `summary` phải khớp. */
+        expectAging: async (
+          amount: number,
+          dueAgo: number,
+          agingBucket: '0-30' | '31-60' | 'over-60',
+        ) => {
+          const rec = await get<Receivables>(who, '/receivables');
+          expect(rec.items).toHaveLength(1);
+          expect(rec.items[0]).toMatchObject({
+            studentId: sid,
+            outstandingAmount: amount,
+            oldestDueDate: shift(dueAgo),
+            overdueDays: Math.max(0, dueAgo),
+            agingBucket,
+          });
+          expect(rec.summary).toEqual({
+            totalAmount: amount,
+            buckets: (['0-30', '31-60', 'over-60'] as const).map((b) => ({
+              agingBucket: b,
+              studentCount: b === agingBucket ? 1 : 0,
+              totalAmount: b === agingBucket ? amount : 0,
+            })),
+          });
+        },
+      };
+    };
+
+    it('AC-21: nợ T12 đã chuyển sang T1 và thu đủ, T2 chưa tới hạn → chưa quá hạn', async () => {
+      const w = await world();
+      await w.issue(M12, 90, 100_000);
+      const jan = await w.issue(M1, 45, 100_000);
+      await w.expectAging(200_000, 90, 'over-60'); // L2b: nợ chuyển kỳ chưa trả giữ hạn gốc
+      await w.pay(jan, 200_000);
+      await w.issue(M2, -10, 100_000);
+      await w.expectAging(100_000, -10, '0-30');
+    });
+
+    it('AC-21a: phần trả thừa T12 đã trừ vào T1, T1 trả xong, T2 chưa tới hạn → chưa quá hạn', async () => {
+      const w = await world();
+      await w.pay(await w.issue(M12, 90, 100_000), 150_000);
+      const jan = await w.issue(M1, 45, 100_000);
+      await w.pay(jan, 50_000);
+      await w.issue(M2, -10, 100_000);
+      await w.expectAging(100_000, -10, '0-30');
+    });
+
+    it('AC-21b: nợ T12 đã trả xong, sổ dương do hủy khoản trả thừa T3 → theo hạn T3', async () => {
+      const w = await world();
+      await w.issue(M12, 90, 100_000);
+      await w.pay(await w.issue(M1, 45, 100_000), 200_000);
+      const mar = await w.issue(M3, 35, 100_000);
+      const over = await w.pay(mar, 150_000);
+      await w.pay(await w.issue(M4, -10, 100_000), 50_000);
+      await w.voidPay(over);
+      await w.pay(mar, 100_000);
+      await w.expectAging(50_000, 35, '31-60');
+    });
+
+    it('nợ T12 chuyển thẳng sang T3, hủy khoản trả thừa T3 → theo hạn kỳ T3, không theo hạn gốc T12', async () => {
+      const w = await world();
+      await w.issue(M12, 90, 100_000);
+      const mar = await w.issue(M3, 35, 100_000);
+      const over = await w.pay(mar, 250_000);
+      await w.pay(await w.issue(M4, -10, 100_000), 50_000);
+      await w.voidPay(over);
+      await w.pay(mar, 200_000);
+      await w.expectAging(50_000, 35, '31-60');
+    });
+
+    it('hủy hai khoản trả thừa → hạn cũ nhất của hai khoản; trả thừa tiếp thì bù khoản cũ trước, còn hạn khoản sau', async () => {
+      const w = await world();
+      const dec = await w.issue(M12, 90, 100_000);
+      const overDec = await w.pay(dec, 150_000);
+      const jan = await w.issue(M1, 45, 100_000);
+      const overJan = await w.pay(jan, 100_000); // T1 còn 50.000 sau khi trừ trả thừa T12
+      const feb = await w.issue(M2, 5, 100_000); // trừ 50.000 trả thừa T1
+      await w.voidPay(overDec);
+      await w.pay(dec, 100_000);
+      await w.voidPay(overJan);
+      await w.pay(jan, 50_000);
+      await w.expectAging(150_000, 90, 'over-60'); // sổ 100.000 + T2 còn 50.000
+      await w.pay(feb, 100_000); // thừa 50.000 bù khoản của T12
+      await w.expectAging(50_000, 45, '31-60');
+      await w.pay(await w.issue(M3, -10, 100_000), 150_000); // nợ sổ vào T3 rồi thu đủ
+      await w.issue(M4, -20, 100_000);
+      await w.expectAging(100_000, -20, '0-30');
+    });
+
+    it.each([
+      ['bằng 0', 200_000, 100_000],
+      ['âm', 250_000, 50_000],
+    ])(
+      'trả thừa bù hết nợ T12 lúc phát hành T2 (số dư chuyển kỳ %s) → theo hạn T2, kể cả khi T2 chuyển tiếp sang T3',
+      async (_, paidJan, total) => {
+        const w = await world();
+        const dec = await w.issue(M12, 90, 100_000);
+        const p = await w.pay(dec, 100_000);
+        await w.pay(await w.issue(M1, 45, 100_000), paidJan);
+        await w.voidPay(p);
+        await w.issue(M2, -10, 100_000);
+        expect((await invoiceOf(w.sid, M2)).oldest_due_date).toBeNull();
+        await w.expectAging(total, -10, '0-30');
+        await w.issue(M3, -20, 100_000);
+        await w.expectAging(total + 100_000, -10, '0-30');
+      },
+    );
+
+    it('trả thừa chỉ bù hết T12, T1 còn nợ → T3 mang hạn T1, không mang hạn T12', async () => {
+      const w = await world();
+      const dec = await w.issue(M12, 90, 100_000);
+      const payDec = await w.pay(dec, 100_000);
+      const jan = await w.issue(M1, 45, 100_000);
+      const payJan = await w.pay(jan, 100_000);
+      await w.pay(await w.issue(M2, 35, 100_000), 200_000);
+      await w.voidPay(payDec);
+      await w.voidPay(payJan);
+      await w.expectAging(100_000, 45, '31-60');
+      await w.issue(M3, -10, 100_000);
+      expect((await invoiceOf(w.sid, M3)).oldest_due_date).toBe(shift(45));
+      await w.expectAging(200_000, 45, '31-60');
+    });
+
+    it('nợ ở sổ của T12, ghi thu nhầm (thừa) T1 rồi hủy ngay → vẫn theo hạn T12', async () => {
+      const w = await world();
+      const dec = await w.issue(M12, 90, 100_000);
+      const over = await w.pay(dec, 150_000);
+      const jan = await w.issue(M1, 45, 100_000);
+      await w.voidPay(over);
+      await w.pay(dec, 100_000);
+      await w.expectAging(100_000, 90, 'over-60');
+      await w.voidPay(await w.pay(jan, 100_000));
+      await w.expectAging(100_000, 90, 'over-60');
+    });
+
+    it('khoản trả thừa đã tất toán ở lần phát hành trước (không ghi dòng sổ nào) không bù trừ với khoản hủy sau đó', async () => {
+      const w = await world();
+      const dec = await w.issue(M12, 90, 100_000);
+      const overDec = await w.pay(dec, 150_000);
+      const jan = await w.issue(M1, 45, 100_000); // trừ 50.000 của T12
+      await w.voidPay(overDec);
+      await w.pay(dec, 100_000);
+      const overJan = await w.pay(jan, 100_000); // thừa 50.000, trả xong nợ sổ của T12
+      const feb = await w.issue(M2, -10, 100_000); // số dư 0
+      await w.pay(feb, 100_000);
+      await w.voidPay(overJan);
+      await w.pay(jan, 50_000);
+      await w.expectAging(50_000, 45, '31-60');
+    });
+
+    it.each([
+      ['không có dòng carry_over', 0],
+      ['dòng carry_over âm', -50_000],
+    ])(
+      'hóa đơn đã phát hành trước bản sửa, mang hạn cũ mà %s → bỏ qua hạn cũ, cả khi chuyển tiếp',
+      async (_, carry) => {
+        const w = await world();
+        const [period, inv, code] = [
+          randomUUID(),
+          randomUUID(),
+          generateInvoiceCode(),
+        ];
+        await q(
+          `insert into billing_periods (id, tenant_id, period_month, close_date, due_date) values ($1, $2, $3, $4, $4)`,
+          [period, w.who.tenantId, M2, shift(-10)],
+        );
+        await q(
+          `insert into invoices (id, tenant_id, period_id, student_id, total_amount, oldest_due_date) values ($1, $2, $3, $4, 100000, $5)`,
+          [inv, w.who.tenantId, period, w.sid, shift(90)],
+        );
+        for (const [i, [kind, amount]] of (
+          [
+            ['monthly', 100_000 - carry],
+            ['carry_over', carry],
+          ] as const
+        ).entries())
+          if (amount)
+            await q(
+              `insert into invoice_lines (id, tenant_id, invoice_id, position, kind, description, amount) values ($1, $2, $3, $4, $5, 'Dòng cũ', $6)`,
+              [randomUUID(), w.who.tenantId, inv, i + 1, kind, amount],
+            );
+        await q(
+          `update invoices set status = 'issued', code = $2, transfer_note = $3, qr_payload = '000201',
+           payout = '{"bankBin":"970436","accountNo":"1","accountName":"A"}'::jsonb, issued_at = now() where id = $1`,
+          [inv, code, code.replace('-', ' ')],
+        );
+        await w.expectAging(100_000, -10, '0-30');
+        await w.issue(M3, -20, 100_000);
+        await w.expectAging(200_000, -10, '0-30');
+      },
+    );
+
+    it('hủy hóa đơn kèm bản thay thế: nợ ở sổ vẫn theo khoản gốc; phát hành bản thay thế thì theo hạn của nó', async () => {
+      const w = await world();
+      const cls = randomUUID();
+      await addClass(w.who, cls, 'Toán 9C', 'monthly', 100_000);
+      await q(
+        `insert into enrollments (id, tenant_id, class_id, student_id, joined_on) values ($1, $2, $3, $4, '2026-11-01')`,
+        [randomUUID(), w.who.tenantId, cls, w.sid],
+      );
+      await w.issue(M12, 90, 100_000);
+      await w.pay(await w.issue(M1, 45, 100_000), 200_000);
+      const mar = await w.issue(M3, 35, 100_000);
+      const over = await w.pay(mar, 150_000);
+      await w.pay(await w.issue(M4, 5, 100_000), 50_000);
+      const may = await w.issue(M5, -10, 100_000);
+      await w.expectAging(100_000, -10, '0-30');
+      await w.voidPay(over);
+      await w.pay(mar, 100_000);
+      await w.expectAging(150_000, 35, '31-60');
+
+      const { replacementInvoiceId } = await w.ok(`/invoices/${may.id}/void`, {
+        reason: 'Sai số buổi',
+        createReplacementDraft: true,
+      });
+      await w.expectAging(50_000, 35, '31-60'); // bản nháp chưa tính vào công nợ
+      await w.ok(`/billing-periods/${may.period}/issue`, {
+        invoiceIds: [replacementInvoiceId],
+      });
+      await w.expectAging(150_000, -10, '0-30');
+    });
+  });
+
   it('chỉ chủ tenant; 404 chéo tenant; RLS: tenant B không thấy sổ/công nợ của A', async () => {
     const teacher = await seedMember(t.worker, A.tenantId, 'teacher');
     const tw = { token: await t.tokenFor(teacher) };

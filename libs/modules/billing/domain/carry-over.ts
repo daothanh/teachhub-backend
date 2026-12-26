@@ -37,6 +37,23 @@ export function planCarryOver(charges: number, balance: number) {
   };
 }
 
+/**
+ * Hạn cũ nhất của phần nợ kỳ trước còn lại: trả thừa ở sổ (`balance` < 0) bù hóa đơn cũ trước theo (hạn, id), cùng luật với danh
+ * sách công nợ. null = không còn hóa đơn nào nợ sau bù.
+ */
+export function oldestUnpaidDue(
+  open: readonly { id: string; remaining: number; dueDate: string }[],
+  balance: number,
+): string | null {
+  let credit = Math.max(0, -balance);
+  const key = (o: { id: string; dueDate: string }) => `${o.dueDate}|${o.id}`;
+  for (const o of [...open].sort((a, b) => (key(a) < key(b) ? -1 : 1))) {
+    if (o.remaining > credit) return o.dueDate;
+    credit -= o.remaining;
+  }
+  return null;
+}
+
 /** UUID ổn định (dạng v5) dẫn xuất từ `seed`, cho dòng xem trước không có hàng trong CSDL. */
 export function stableUuid(seed: string): string {
   const h = createHash('sha256').update(seed).digest('hex');

@@ -115,7 +115,7 @@ export const invoices = pgTable(
     paidAmount: bigint({ mode: 'number' }).notNull().default(0),
     /** Phần còn nợ đã chuyển sang hóa đơn kỳ sau (S6-BE-03) = Σ(debit − credit) `unpaid_carried` của hóa đơn trong sổ (constraint trigger); không còn tính vào công nợ ở đây. */
     carriedAmount: bigint({ mode: 'number' }).notNull().default(0),
-    /** Hạn cũ nhất của các khoản nợ được chuyển vào hóa đơn này lúc phát hành (tuổi nợ T11); null = không có kết chuyển. */
+    /** Hạn cũ nhất của các khoản nợ được chuyển vào hóa đơn này lúc phát hành (tuổi nợ T11); null = không mang nợ kỳ trước. Hóa đơn cũ có thể lưu hạn thừa: đọc qua `debtDueDate`. */
     oldestDueDate: date({ mode: 'string' }),
     installmentNo: integer(),
     installmentCount: integer(),

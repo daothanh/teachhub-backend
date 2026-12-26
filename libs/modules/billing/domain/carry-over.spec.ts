@@ -5,6 +5,7 @@ import {
   formatVnd,
   planCarryOver,
   prevAdjustmentDescription,
+  oldestUnpaidDue,
 } from './carry-over.js';
 import { calculateInvoice } from './invoice-calculator.js';
 
@@ -109,6 +110,26 @@ describe('planCarryOver (US-7.6)', () => {
       const r = calculateInvoice({ ...base, carryOver: carry });
       expect(planCarryOver(1_200_000, carry).total).toBe(r.total);
     }
+  });
+});
+
+describe('oldestUnpaidDue (US-8.3)', () => {
+  const open = [
+    { id: 'c', remaining: 100, dueDate: '2027-02-10' },
+    { id: 'b', remaining: 100, dueDate: '2026-12-10' },
+    { id: 'a', remaining: 50, dueDate: '2026-12-10' },
+  ];
+  it('trả thừa bù khoản cũ trước theo (hạn, id); số dư dương không bù', () => {
+    expect(oldestUnpaidDue(open, 0)).toBe('2026-12-10');
+    expect(oldestUnpaidDue(open, 70)).toBe('2026-12-10');
+    expect(oldestUnpaidDue(open, -149)).toBe('2026-12-10');
+    expect(oldestUnpaidDue(open, -150)).toBe('2027-02-10');
+    expect(oldestUnpaidDue(open, -249)).toBe('2027-02-10');
+  });
+  it('bù hết hoặc không có hóa đơn nợ → null', () => {
+    expect(oldestUnpaidDue(open, -250)).toBeNull();
+    expect(oldestUnpaidDue(open, -300)).toBeNull();
+    expect(oldestUnpaidDue([], 50)).toBeNull();
   });
 });
 
