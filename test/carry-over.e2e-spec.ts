@@ -703,9 +703,28 @@ describe('carry-over: chuyển kỳ lúc phát hành, sổ học viên, công n�
         [janS1.id],
       ),
     ).rejects.toThrow(/INVOICE_IMMUTABLE/);
-    const p409 = await pay(dec.id, 100_000);
-    expect(p409.statusCode, p409.body).toBe(409);
-    expect(p409.json().code).toBe('INVOICE_NOT_PAYABLE');
+    const paidBefore = await q(
+      `select count(*)::int n from payments where invoice_id = $1`,
+      [dec.id],
+    );
+    // 200.000 = số còn nợ app thấy trước khi nợ được chuyển kỳ.
+    for (const expectedRemainingAmount of [undefined, 200_000]) {
+      const p409 = await call(A, 'POST', `/invoices/${dec.id}/payments`, {
+        amount: 100_000,
+        method: 'bank_transfer',
+        expectedRemainingAmount,
+      });
+      expect(p409.statusCode, p409.body).toBe(409);
+      expect(p409.json()).toMatchObject({
+        code: 'INVOICE_NOT_PAYABLE',
+        details: { status: 'partially_paid', remainingAmount: 0 },
+      });
+    }
+    expect(
+      await q(`select count(*)::int n from payments where invoice_id = $1`, [
+        dec.id,
+      ]),
+    ).toEqual(paidBefore);
   });
 
   it('M3: hủy khoản thu trên hóa đơn đã chuyển nợ → còn nợ lại đúng phần chưa chuyển và thu lại được; thu quá phần còn nợ → 422', async () => {

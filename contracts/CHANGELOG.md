@@ -15,6 +15,10 @@
 - Mỗi `invoices[]` thêm `issuedAt` (múi giờ tenant) và `carriedAmount`.
 - Server bản cũ chưa trả các trường này: client coi là có thể thiếu. Không migration.
 
+## Khai mã lỗi khi duyệt báo chuyển khoản (US-7.7; chỉ sửa tài liệu)
+
+- `POST /payment-claims/{id}/resolve` khai thêm 409 `INVOICE_NOT_PAYABLE` (`details` `{ status, remainingAmount }`): `confirm` khi hóa đơn không còn khoản nào thu được. Hành vi đã có từ trước, lần báo vẫn `pending`.
+
 ## Link mời mở được trang web: `/i/#t=` (Đợt 1; không đổi schema)
 
 - `InviteCreated.url` đổi từ `https://dayhoc.app/i#t=<token>` thành `https://dayhoc.app/i/#t=<token>`: `/i` trả 404, còn trang landing và AASA khớp `/i/`. Client dán link phải nhận cả hai dạng vì link cũ còn hạn tới 7 ngày.

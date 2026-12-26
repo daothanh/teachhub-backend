@@ -724,7 +724,10 @@ describe('payment_claims: báo đã chuyển khoản (US-7.7)', () => {
     ).toBe(201);
     const conf = await resolve(A, cb.id, { decision: 'confirm' });
     expect(conf.statusCode).toBe(409);
-    expect(conf.json().code).toBe('INVOICE_NOT_PAYABLE');
+    expect(conf.json()).toMatchObject({
+      code: 'INVOICE_NOT_PAYABLE',
+      details: { status: 'paid', remainingAmount: 0 },
+    });
     expect(
       (await q(`select status from payment_claims where id = $1`, [cb.id]))[0]
         .status,

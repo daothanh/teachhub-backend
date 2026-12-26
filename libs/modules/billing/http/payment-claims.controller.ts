@@ -138,11 +138,17 @@ export class PaymentClaimsController {
     summary: 'Giáo viên xác nhận hoặc "Chưa nhận được" (US-7.7 AC2, AC3)',
     description:
       '`confirm`: xử lý như US-7.4 với hình thức chuyển khoản (thanh toán `bank_transfer`, dòng `revenue_ledger`, hủy nhắc nợ nếu thu đủ), lần báo `confirmed`. `reject`: lần báo `rejected` kèm `reason`, hóa đơn trở về `issued` hoặc `partially_paid` theo tổng thanh toán, nhắc nợ lập lại theo lịch (US-7.5), phụ huynh nhận thông báo. ' +
-      'Lần báo không còn `pending` (đã xử lý, hoặc hóa đơn đã hủy) → 409 `CONFLICT_STALE`; gọi lại cùng `Idempotency-Key` trả đúng kết quả cũ. Lần báo của tenant khác hoặc không tồn tại → 404 `NOT_FOUND`. Giới hạn 20 lần/phút/user.',
+      'Lần báo không còn `pending` (đã xử lý, hoặc hóa đơn đã hủy) → 409 `CONFLICT_STALE`; gọi lại cùng `Idempotency-Key` trả đúng kết quả cũ. `confirm` khi hóa đơn không còn khoản nào thu được (vd. giáo viên đã ghi thu đủ) → 409 `INVOICE_NOT_PAYABLE` kèm `details` `{ status, remainingAmount }`, lần báo vẫn `pending`. Lần báo của tenant khác hoặc không tồn tại → 404 `NOT_FOUND`. Giới hạn 20 lần/phút/user.',
   })
   @ApiOkResponse({ standardSchema: resolvePaymentClaimResultSchema })
   @ApiIdempotencyKey()
-  @ApiErrors('VALIDATION_FAILED', 'NOT_FOUND', 'CONFLICT_STALE', 'RATE_LIMITED')
+  @ApiErrors(
+    'VALIDATION_FAILED',
+    'NOT_FOUND',
+    'INVOICE_NOT_PAYABLE',
+    'CONFLICT_STALE',
+    'RATE_LIMITED',
+  )
   resolve(
     @Ctx() ctx: RequestContext,
     @Req() req: FastifyRequest,
