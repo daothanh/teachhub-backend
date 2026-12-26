@@ -94,7 +94,9 @@ export class InvitesService {
     ctx: { tenantId: string; userId: string },
     inviteId: string,
   ): Promise<InviteCreated> {
-    const old = await this.find(tx, ctx.tenantId, inviteId);
+    // Đọc không khóa, rồi khóa phụ huynh trước lời mời: cùng thứ tự với `create`, redeem_invite và delete_account, tránh
+    // deadlock. Lời mời vừa được nhận song song thì phụ huynh đã có tài khoản, `issue` trả CONFLICT_STALE.
+    const old = await this.find(tx, ctx.tenantId, inviteId, false);
     if (old.status === 'used') throw new AppException('CONFLICT_STALE');
     const [g] = await tx
       .select({ id: guardians.id, userId: guardians.userId })
@@ -226,12 +228,13 @@ export class InvitesService {
     tx: Tx,
     tenantId: string,
     inviteId: string,
+    lock = true,
   ): Promise<InviteRow> {
-    const [row] = await tx
+    const q = tx
       .select()
       .from(invites)
-      .where(and(eq(invites.tenantId, tenantId), eq(invites.id, inviteId)))
-      .for('no key update');
+      .where(and(eq(invites.tenantId, tenantId), eq(invites.id, inviteId)));
+    const [row] = await (lock ? q.for('no key update') : q);
     if (!row) throw new AppException('NOT_FOUND');
     return row;
   }

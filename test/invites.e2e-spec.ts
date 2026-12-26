@@ -305,6 +305,43 @@ describe('lời mời phụ huynh và đồng ý điều khoản', () => {
       ).toBe(410);
     });
 
+    it('gửi lại khóa phụ huynh trước lời mời (cùng thứ tự với delete_account): không giữ lời mời trong lúc chờ phụ huynh', async () => {
+      const s = await student(A, 1);
+      const g = s.guardians[0]!.id;
+      const inv = await invite(A, s.id, g);
+      const other = await t.worker.connect();
+      try {
+        await other.query('begin');
+        await other.query(`update guardians set email = null where id = $1`, [
+          g,
+        ]);
+        const resend = call(A.token, 'POST', `/invites/${inv.id}/resend`);
+        const deadline = Date.now() + 10_000;
+        for (;;) {
+          const { rows } = await t.worker.query(
+            `select 1 from pg_locks where not granted`,
+          );
+          if (rows.length) break;
+          expect(Date.now(), 'resend phải chờ khóa phụ huynh').toBeLessThan(
+            deadline,
+          );
+          await new Promise((r) => setTimeout(r, 20));
+        }
+        await other.query(`set local lock_timeout = '2s'`);
+        await other.query(
+          `update invites set status = 'revoked', revoked_at = now() where id = $1 and status = 'pending'`,
+          [inv.id],
+        );
+        await other.query('commit');
+        const r = await resend;
+        expect(r.statusCode, r.body).toBe(201);
+        expect(r.json().id).not.toBe(inv.id);
+      } finally {
+        await other.query('rollback');
+        other.release();
+      }
+    });
+
     it('A2: PATCH đổi SĐT phụ huynh thu hồi lời mời pending của người đó; chỉ đổi tên thì lời mời giữ nguyên', async () => {
       const s = await student(A, 2);
       // Thứ tự phụ huynh trả về không cố định: tách theo SĐT (bố có SĐT, mẹ không).
