@@ -2,6 +2,10 @@
 
 `contracts/openapi.json` sinh từ schema zod bằng `pnpm openapi:gen`; file này ghi endpoint thêm mới theo sprint. Chỉ thêm, không đổi endpoint cũ (CI chặn bằng `oasdiff`).
 
+## Sửa tuổi nợ sai ở danh sách công nợ (T11, US-8.3; không đổi schema)
+
+- `GET /receivables`: `oldestDueDate`, `overdueDays`, `agingBucket` và `summary.buckets` không còn lấy hạn của khoản nợ đã trả hoặc đã chuyển kỳ. Trước đây học viên từng chuyển nợ hoặc trả thừa bị báo quá hạn oan dù chỉ còn hóa đơn chưa tới hạn. Số dư sổ ≤ 0: chỉ tính theo hóa đơn còn nợ; số dư sổ > 0: thêm hạn (của kỳ) các khoản ghi nợ còn lại sau khi khoản ghi có trả khoản cũ trước. Nợ chuyển từ hóa đơn chưa trả vẫn giữ hạn gốc. Số nợ và số học viên không đổi; một số học viên có thể chuyển nhóm tuổi nợ.
+
 ## Hủy hóa đơn kèm bản nháp thay thế (issue #239, US-7.3 AC4; chỉ thêm, không có thay đổi phá vỡ)
 
 - `POST /invoices/{id}/void` với `createReplacementDraft = true` (trước đây 422) hủy hóa đơn và tạo bản nháp thay thế cho cùng kỳ trong một giao dịch: tính lại theo điểm danh, ghi danh, học phí hiện tại; không chép giảm trừ, phụ thu; chỉ khi đó là kỳ mới nhất của tenant. Phản hồi trả id ở `replacementInvoiceId`; gọi lại trên hóa đơn đã hủy cũng trả id này (có hay không cờ). Không cờ: chỉ hủy như trước.

@@ -86,18 +86,26 @@ export class ReceivablesService {
           from student_ledger l where l.tenant_id = ${tenantId}::uuid
          group by l.student_id
       ), led_due as (
-        select l.student_id, min(coalesce(i.oldest_due_date, p.due_date)) as due
-          from student_ledger l
-          join invoices i on i.tenant_id = l.tenant_id and i.id = l.invoice_id
+        -- Chỉ khi số dư sổ > 0: khoản ghi có trả khoản ghi nợ cũ trước, nên phần còn nợ là các khoản ghi nợ mới nhất cộng dồn đủ
+        -- số dư. Lấy hạn của kỳ, không lấy oldest_due_date: nợ cũ từng chuyển vào hóa đơn đó đã tất toán ở sổ.
+        select x.student_id, min(p.due_date) as due
+          from (
+            select l.student_id, l.invoice_id, g.balance,
+                   coalesce(sum(l.debit) over (partition by l.student_id order by l.created_at desc, l.id desc
+                     rows between unbounded preceding and 1 preceding), 0) as newer
+              from student_ledger l join led g on g.student_id = l.student_id and g.balance > 0
+             where l.tenant_id = ${tenantId}::uuid and l.debit > 0
+          ) x
+          join invoices i on i.tenant_id = ${tenantId}::uuid and i.id = x.invoice_id
           join billing_periods p on p.tenant_id = i.tenant_id and p.id = i.period_id
-         where l.tenant_id = ${tenantId}::uuid and l.debit > 0
-         group by l.student_id
+         where x.newer < x.balance
+         group by x.student_id
       ), debt as (
         -- Nợ ròng = max(0, Σ còn nợ hóa đơn + số dư sổ) = Σ còn nợ sau bù FIFO + max(0, số dư sổ); nợ ròng 0 thì không có dòng.
         select coalesce(o.student_id, g.student_id) as student_id,
                coalesce(o.amount, 0) + greatest(0, coalesce(g.balance, 0)) as amount,
                greatest(1, coalesce(o.invoice_count, 0))::int as invoice_count,
-               coalesce(least(o.due, case when g.balance is not null then d.due end), ${today}::date) as oldest_due
+               coalesce(least(o.due, d.due), ${today}::date) as oldest_due
           from open_inv o full join led g on g.student_id = o.student_id
           left join led_due d on d.student_id = coalesce(o.student_id, g.student_id)
          where coalesce(o.amount, 0) + greatest(0, coalesce(g.balance, 0)) > 0
