@@ -2,6 +2,11 @@
 
 `contracts/openapi.json` sinh từ schema zod bằng `pnpm openapi:gen`; file này ghi endpoint thêm mới theo sprint. Chỉ thêm, không đổi endpoint cũ (CI chặn bằng `oasdiff`).
 
+## Xóa tài khoản thu hồi lời mời đang chờ (Đợt 1; không đổi schema)
+
+- `DELETE /me` của nhân sự duy nhất trong không gian thu hồi mọi lời mời phụ huynh đang chờ của không gian đó. `POST /invites/preview`, `/invites/accept`, `/invites/redeem-code` trả 410 `INVITE_INVALID` cho mọi lời mời của không gian đã xóa, kể cả không gian xóa trước bản này (trước đây link còn hạn vẫn liên kết được).
+- Migration `0047_revoke_invites_deleted_tenant` (viết tay): thay thân ba hàm `delete_account`, `preview_invite`, `redeem_invite`; không đổi chữ ký, quyền hay bảng.
+
 ## Chống ghi thu trùng khi số nợ trên máy đã cũ (T11a, US-7.4; chỉ thêm, không có thay đổi phá vỡ)
 
 - `POST /invoices/{id}/payments` nhận thêm `expectedRemainingAmount` (tùy chọn, số nguyên 1…100.000.000.000): số còn nợ người dùng đang thấy. Có gửi mà không khớp → 409 `CONFLICT_STALE`, không ghi gì, `details` `{ reason, status, remainingAmount }` với `reason` = `claim_pending` (hóa đơn đang `pending_confirmation`, dù số có khớp) | `remaining_changed`. Không gửi: như trước, kể cả hóa đơn `pending_confirmation` vẫn ghi được.

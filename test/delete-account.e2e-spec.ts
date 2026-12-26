@@ -497,4 +497,146 @@ describe('xóa tài khoản: DELETE /v1/me', () => {
       )[0].n,
     ).toBe(1);
   });
+
+  describe('lời mời phụ huynh của không gian đã xóa', () => {
+    const post = (url: string, payload: object, token?: string) =>
+      t.app.inject({
+        method: 'POST',
+        url: `/v1${url}`,
+        payload,
+        headers: {
+          'idempotency-key': randomUUID(),
+          ...(token ? bearer(token) : {}),
+        },
+      });
+    type Invite = { id: string; token: string; shortCode: string };
+    const teacherWithInvites = async (guardians: number) => {
+      const a = await seedTenant(t.worker);
+      const token = await t.tokenFor(a.userId);
+      const st = await post(
+        '/students',
+        {
+          fullName: 'Nguyễn Minh Anh',
+          guardians: [
+            { fullName: 'Nguyễn Văn Hải', relation: 'father' },
+            { fullName: 'Trần Thị Mai', relation: 'mother' },
+          ].slice(0, guardians),
+        },
+        token,
+      );
+      expect(st.statusCode, st.body).toBe(201);
+      const invites: Invite[] = [];
+      for (const g of st.json().guardians) {
+        const r = await post(
+          `/students/${st.json().id}/invites`,
+          { guardianId: g.id },
+          token,
+        );
+        expect(r.statusCode, r.body).toBe(201);
+        invites.push(r.json());
+      }
+      return { ...a, token, invites };
+    };
+    const parentToken = async () => {
+      const id = randomUUID();
+      await t.worker.query(`insert into users (id, email) values ($1, $2)`, [
+        id,
+        `${id}@example.com`,
+      ]);
+      const token = await t.tokenFor(id);
+      const r = await post(
+        '/consents',
+        { role: 'parent', termsVersion: '2026-12-01' },
+        token,
+      );
+      expect(r.statusCode, r.body).toBe(201);
+      return token;
+    };
+    /** Cả ba đường (xem trước, nhận bằng link, đổi mã ngắn) đều trả 410 và không gắn phụ huynh nào. */
+    const expectDead = async (tenantId: string, inv: Invite) => {
+      const parent = await parentToken();
+      for (const r of [
+        await post('/invites/preview', { token: inv.token }),
+        await post('/invites/accept', { token: inv.token }, parent),
+        await post('/invites/redeem-code', { code: inv.shortCode }, parent),
+      ])
+        expect([r.statusCode, r.json().code]).toEqual([410, 'INVITE_INVALID']);
+      expect(
+        await q(
+          `select 1 from guardians where tenant_id = $1 and user_id is not null`,
+          [tenantId],
+        ),
+      ).toEqual([]);
+    };
+    const statuses = async (tenantId: string) =>
+      q(
+        `select status, revoked_at is not null as revoked from invites where tenant_id = $1`,
+        [tenantId],
+      );
+
+    it('giáo viên xóa tài khoản: mọi lời mời đang chờ bị thu hồi; lời mời của giáo viên khác vẫn dùng được', async () => {
+      const a = await teacherWithInvites(2);
+      const b = await teacherWithInvites(1);
+      const code = await otp.issue(
+        await emailOf(a.userId),
+        '127.0.0.1',
+        'delete_account',
+      );
+      const done = await del(a.token, code);
+      expect(done.statusCode, done.body).toBe(204);
+
+      expect(await statuses(a.tenantId)).toEqual([
+        { status: 'revoked', revoked: true },
+        { status: 'revoked', revoked: true },
+      ]);
+      for (const inv of a.invites) await expectDead(a.tenantId, inv);
+
+      expect(await statuses(b.tenantId)).toEqual([
+        { status: 'pending', revoked: false },
+      ]);
+      const ok = await post(
+        '/invites/accept',
+        { token: b.invites[0]!.token },
+        await parentToken(),
+      );
+      expect(ok.statusCode, ok.body).toBe(200);
+    });
+
+    it('không gian xóa trước bản này còn lời mời pending: vẫn bị từ chối, lời mời không bị dùng', async () => {
+      const a = await teacherWithInvites(1);
+      await t.worker.query(
+        `update tenants set deleted_at = now() where id = $1`,
+        [a.tenantId],
+      );
+      await expectDead(a.tenantId, a.invites[0]!);
+      expect(await statuses(a.tenantId)).toEqual([
+        { status: 'pending', revoked: false },
+      ]);
+    });
+
+    it('thay hàm vẫn giữ quyền và search_path: chỉ api gọi được, security definer', async () => {
+      const rows = await q(
+        `select p.proname, p.prosecdef, p.proconfig,
+                has_function_privilege('teachhub_app', p.oid, 'execute') app,
+                has_function_privilege('teachhub_worker', p.oid, 'execute') worker,
+                has_function_privilege('teachhub_readonly', p.oid, 'execute') readonly
+           from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+          where n.nspname = 'app_private' and p.proname in ('delete_account', 'preview_invite', 'redeem_invite')
+          order by p.proname`,
+        [],
+      );
+      expect(rows).toEqual(
+        ['delete_account', 'preview_invite', 'redeem_invite'].map(
+          (proname) => ({
+            proname,
+            prosecdef: true,
+            proconfig: ['search_path=""'],
+            app: true,
+            worker: false,
+            readonly: false,
+          }),
+        ),
+      );
+    });
+  });
 });
