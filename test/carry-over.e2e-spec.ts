@@ -1691,6 +1691,49 @@ describe('carry-over: chuyển kỳ lúc phát hành, sổ học viên, công n�
       await w.expectAging(100_000, -20, '0-30');
     });
 
+    it.each([
+      ['bằng 0', 200_000, 100_000],
+      ['âm', 250_000, 50_000],
+    ])(
+      'trả thừa bù hết nợ T12 lúc phát hành T2 (số dư chuyển kỳ %s) → theo hạn T2, kể cả khi T2 chuyển tiếp sang T3',
+      async (_, paidJan, total) => {
+        const w = await world();
+        const dec = await w.issue(M12, 90, 100_000);
+        const p = await w.pay(dec, 100_000);
+        await w.pay(await w.issue(M1, 45, 100_000), paidJan);
+        await w.voidPay(p);
+        await w.issue(M2, -10, 100_000);
+        await w.expectAging(total, -10, '0-30');
+        await w.issue(M3, -20, 100_000);
+        await w.expectAging(total + 100_000, -10, '0-30');
+      },
+    );
+
+    it('hóa đơn đã phát hành trước bản sửa, mang hạn cũ mà không có dòng nợ kỳ trước → bỏ qua hạn cũ, cả khi chuyển tiếp', async () => {
+      const w = await world();
+      const [period, inv, code] = [
+        randomUUID(),
+        randomUUID(),
+        generateInvoiceCode(),
+      ];
+      await q(
+        `insert into billing_periods (id, tenant_id, period_month, close_date, due_date) values ($1, $2, $3, $4, $4)`,
+        [period, w.who.tenantId, M2, shift(-10)],
+      );
+      await q(
+        `insert into invoices (id, tenant_id, period_id, student_id, total_amount, oldest_due_date) values ($1, $2, $3, $4, 100000, $5)`,
+        [inv, w.who.tenantId, period, w.sid, shift(90)],
+      );
+      await q(
+        `update invoices set status = 'issued', code = $2, transfer_note = $3, qr_payload = '000201',
+           payout = '{"bankBin":"970436","accountNo":"1","accountName":"A"}'::jsonb, issued_at = now() where id = $1`,
+        [inv, code, code.replace('-', ' ')],
+      );
+      await w.expectAging(100_000, -10, '0-30');
+      await w.issue(M3, -20, 100_000);
+      await w.expectAging(200_000, -10, '0-30');
+    });
+
     it('hủy hóa đơn kèm bản thay thế: nợ ở sổ vẫn theo khoản gốc; phát hành bản thay thế thì theo hạn của nó', async () => {
       const w = await world();
       const cls = randomUUID();

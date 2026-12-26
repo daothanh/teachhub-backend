@@ -4,7 +4,7 @@
 
 ## Sửa tuổi nợ sai ở danh sách công nợ (T11, US-8.3; không đổi schema)
 
-- `GET /receivables`: `oldestDueDate`, `overdueDays`, `agingBucket` và `summary.buckets` không còn lấy hạn của khoản nợ đã trả hoặc đã chuyển kỳ. Trước đây học viên từng chuyển nợ hoặc trả thừa bị báo quá hạn oan dù chỉ còn hóa đơn chưa tới hạn. Số dư sổ ≤ 0: chỉ tính theo hóa đơn còn nợ; số dư sổ > 0: thêm hạn (của kỳ) các khoản ghi nợ còn lại sau khi khoản ghi có trả khoản cũ trước. Nợ chuyển từ hóa đơn chưa trả vẫn giữ hạn gốc. Số nợ và số học viên không đổi; một số học viên có thể chuyển nhóm tuổi nợ.
+- `GET /receivables`: `oldestDueDate`, `overdueDays`, `agingBucket` và `summary.buckets` không còn lấy hạn của khoản nợ đã trả hoặc đã chuyển kỳ. Trước đây học viên từng chuyển nợ hoặc trả thừa bị báo quá hạn oan dù chỉ còn hóa đơn chưa tới hạn. Số dư sổ ≤ 0: chỉ tính theo hóa đơn còn nợ; số dư sổ > 0: thêm hạn (của kỳ) các khoản ghi nợ còn lại sau khi khoản ghi có trả khoản cũ trước. Nợ chuyển từ hóa đơn chưa trả vẫn giữ hạn gốc; hóa đơn phát hành khi trả thừa đã bù hết nợ cũ (dòng `carry_over` ≤ 0 hoặc không có) tính theo hạn của kỳ mình, kể cả hóa đơn đã phát hành trước bản này. Số nợ và số học viên không đổi; một số học viên có thể chuyển nhóm tuổi nợ.
 
 ## Hủy hóa đơn kèm bản nháp thay thế (issue #239, US-7.3 AC4; chỉ thêm, không có thay đổi phá vỡ)
 

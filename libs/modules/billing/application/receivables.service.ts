@@ -23,6 +23,7 @@ import type {
   ReceivablesQuery,
   StudentReceivableHistory,
 } from '../http/receivables.schemas.js';
+import { debtDueDate } from './carry-over.queries.js';
 import { DunningService } from './dunning.service.js';
 import { toPayment } from './payments.service.js';
 
@@ -59,7 +60,7 @@ export class ReceivablesService {
     // Một dòng mỗi học viên còn nợ; tuổi nợ tính từ hạn của hóa đơn cũ nhất còn nợ (múi giờ tenant).
     const base = sql`
       with inv as (
-        select i.student_id, i.id, coalesce(i.oldest_due_date, p.due_date) as due,
+        select i.student_id, i.id, ${debtDueDate(sql`i`, sql`p`)} as due,
                (i.total_amount - i.paid_amount - i.carried_amount) as rem
           from invoices i join billing_periods p on p.tenant_id = i.tenant_id and p.id = i.period_id
          where i.tenant_id = ${tenantId}::uuid and i.status in ${OPEN}

@@ -467,9 +467,11 @@ export class BillingService {
         .set({
           totalAmount: inv.totalAmount,
           clampedAmount: 0,
-          oldestDueDate: st.open.length
-            ? st.open.map((o) => o.dueDate).sort()[0]!
-            : null,
+          // Số dư ≤ 0: trả thừa đã bù hết nợ cũ, hóa đơn này không mang khoản nợ nào của kỳ trước.
+          oldestDueDate:
+            f.carryOver > 0 && st.open.length
+              ? st.open.map((o) => o.dueDate).sort()[0]!
+              : null,
           status: 'issued',
           code,
           transferNote,
