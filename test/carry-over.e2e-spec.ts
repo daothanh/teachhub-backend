@@ -1284,6 +1284,8 @@ describe('carry-over: chuyển kỳ lúc phát hành, sổ học viên, công n�
       invoiceOutstandingAmount: 400_000,
       ledgerBalanceAmount: -300_000,
       outstandingAmount: 100_000,
+      oldestDueDate: shift(30),
+      overdueDays: 30,
     });
   });
 
@@ -1526,6 +1528,14 @@ describe('carry-over: chuyển kỳ lúc phát hành, sổ học viên, công n�
       ['2026-12-01', 1_200_000],
     ]);
     expect(h.invoices[2]).toMatchObject({ remainingAmount: 0 });
+    expect(h.invoices.map((i) => i.carriedAmount)).toEqual([
+      0, 1_400_000, 200_000,
+    ]);
+    for (const i of h.invoices) {
+      expect(i.issuedAt).toMatch(/\+07:00$/);
+      expect(localDate(new Date(i.issuedAt), 'Asia/Ho_Chi_Minh')).toBe(today);
+    }
+    expect(h.tenantDunningEnabled).toBe(true);
     expect(h.payments.length).toBeGreaterThanOrEqual(1);
     const clean = await get<StudentReceivableHistory>(
       A,
@@ -1562,6 +1572,33 @@ describe('carry-over: chuyển kỳ lúc phát hành, sổ học viên, công n�
       balanceAmount: 0,
       entries: { items: [], total: 0 },
     });
+  });
+
+  it('hạn gốc và số ngày quá hạn: màn học viên khớp danh sách với mọi học viên; hết nợ hoặc trả thừa → null, 0', async () => {
+    const list = new Map(
+      (await get<Receivables>(A, '/receivables?pageSize=100')).items.map(
+        (i) => [i.studentId, i],
+      ),
+    );
+    const all = await q(`select id from students where tenant_id = $1`, [
+      A.tenantId,
+    ]);
+    const settled = [];
+    for (const { id: sid } of all) {
+      const h = await get<StudentReceivableHistory>(A, `/receivables/${sid}`);
+      const row = list.get(sid);
+      expect(
+        [h.outstandingAmount, h.oldestDueDate, h.overdueDays],
+        h.studentName,
+      ).toEqual(
+        row
+          ? [row.outstandingAmount, row.oldestDueDate, row.overdueDays]
+          : [0, null, 0],
+      );
+      if (!row) settled.push(sid);
+    }
+    expect(list.size).toBeGreaterThan(5);
+    expect(settled.length).toBeGreaterThan(0);
   });
 
   it('DoD 6.5: Σ thanh toán còn hiệu lực = Σ paid_amount hóa đơn = Σ sổ doanh thu sau luồng chuyển kỳ', async () => {
@@ -1736,6 +1773,13 @@ describe('carry-over: chuyển kỳ lúc phát hành, sổ học viên, công n�
               studentCount: dueAgo > 0 ? 1 : 0,
               totalAmount: dueAgo > 0 ? amount : 0,
             },
+          });
+          expect(
+            await get<StudentReceivableHistory>(who, `/receivables/${sid}`),
+          ).toMatchObject({
+            outstandingAmount: amount,
+            oldestDueDate: shift(dueAgo),
+            overdueDays: Math.max(0, dueAgo),
           });
         },
       };

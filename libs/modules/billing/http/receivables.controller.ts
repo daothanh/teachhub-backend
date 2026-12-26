@@ -62,7 +62,7 @@ export class ReceivablesController {
     summary:
       'Lịch sử hóa đơn, thanh toán, nhắc nợ của một học viên (T11, US-8.3 AC3)',
     description:
-      'Gồm nợ hiện tại, số dư sổ học viên, trạng thái nhắc nợ và các ghi danh đang mở (để bật/tắt nhắc), kèm hóa đơn đã phát hành, thanh toán và lời nhắc mới nhất. Học viên của tenant khác hoặc không tồn tại → 404; học viên hết nợ vẫn xem được (`outstandingAmount = 0`).',
+      'Gồm nợ hiện tại, hạn gốc và số ngày quá hạn (cùng luật với `GET /receivables`), số dư sổ học viên, trạng thái nhắc nợ (cả tenant và riêng học viên) và các ghi danh đang mở (để bật/tắt nhắc), kèm hóa đơn đã phát hành, thanh toán và lời nhắc mới nhất. Học viên của tenant khác hoặc không tồn tại → 404; học viên hết nợ vẫn xem được (`outstandingAmount = 0`).',
   })
   @ApiOkResponse({ standardSchema: studentReceivableHistorySchema })
   @ApiErrors('NOT_FOUND')

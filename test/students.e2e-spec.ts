@@ -333,7 +333,12 @@ describe('students API', () => {
       dunningEnabled: true,
     });
     expect(p.statusHistory).toEqual([]);
-    expect(p.receivables).toMatchObject({ studentId: s.id });
+    expect(p.receivables).toMatchObject({
+      studentId: s.id,
+      oldestDueDate: null,
+      overdueDays: 0,
+      tenantDunningEnabled: true,
+    });
 
     // tenant B không đọc được hồ sơ của A
     const foreign = await call(B, 'GET', `/students/${s.id}`);

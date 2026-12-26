@@ -385,7 +385,7 @@ export class DunningService {
 
   /** Lịch sử nhắc của một học viên (mới nhất trước, tối đa 50) và công tắc từng ghi danh đang mở. */
   async studentView(tx: Tx, tenantId: string, studentId: string) {
-    const { tz } = await this.tenant(tx, tenantId);
+    const { settings, tz } = await this.tenant(tx, tenantId);
     const rows = await tx
       .select({ j: dunningJobs, code: invoices.code })
       .from(dunningJobs)
@@ -439,6 +439,7 @@ export class DunningService {
       .sort((a, b) => b.at.getTime() - a.at.getTime())
       .slice(0, 50);
     return {
+      tenantEnabled: settings.enabled,
       enabled: await this.studentEnabled(tx, tenantId, studentId),
       reminders: all.map((r) => ({
         invoiceId: r.invoiceId,

@@ -480,10 +480,12 @@ describe('dunning: nhắc nợ tự động', () => {
     // Công nợ của học viên phản ánh công tắc thật.
     const hist = await get<{
       dunningEnabled: boolean;
+      tenantDunningEnabled: boolean;
       enrollments: { enrollmentId: string; dunningEnabled: boolean }[];
       reminders: Step[];
     }>(A, `/receivables/${studentId}`);
     expect(hist.dunningEnabled).toBe(false);
+    expect(hist.tenantDunningEnabled).toBe(true);
     expect(hist.enrollments.map((e) => e.dunningEnabled)).toEqual([
       false,
       false,
@@ -566,6 +568,11 @@ describe('dunning: nhắc nợ tự động', () => {
     expect(
       await get<InvDunning>(B, `/invoices/${old.invoiceId}/dunning`),
     ).toMatchObject({ enabled: false, disabledReason: 'tenant_disabled' });
+    // Công tắc tenant và công tắc học viên là hai trường riêng.
+    expect(await get(B, `/receivables/${old.studentId}`)).toMatchObject({
+      tenantDunningEnabled: false,
+      dunningEnabled: true,
+    });
     const fresh = await mkIssued(B);
     expect(await steps(fresh.invoiceId)).toHaveLength(0);
     expect(await sentFor(old.invoiceId, at(addDays(old.due, 7), '09:05'))).toBe(

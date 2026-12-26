@@ -5892,7 +5892,7 @@
     },
     "/v1/receivables/{studentId}": {
       "get": {
-        "description": "Gồm nợ hiện tại, số dư sổ học viên, trạng thái nhắc nợ và các ghi danh đang mở (để bật/tắt nhắc), kèm hóa đơn đã phát hành, thanh toán và lời nhắc mới nhất. Học viên của tenant khác hoặc không tồn tại → 404; học viên hết nợ vẫn xem được (`outstandingAmount = 0`).",
+        "description": "Gồm nợ hiện tại, hạn gốc và số ngày quá hạn (cùng luật với `GET /receivables`), số dư sổ học viên, trạng thái nhắc nợ (cả tenant và riêng học viên) và các ghi danh đang mở (để bật/tắt nhắc), kèm hóa đơn đã phát hành, thanh toán và lời nhắc mới nhất. Học viên của tenant khác hoặc không tồn tại → 404; học viên hết nợ vẫn xem được (`outstandingAmount = 0`).",
         "operationId": "receivables_history",
         "parameters": [
           {
@@ -14347,6 +14347,9 @@
             "outstandingAmount": 700000,
             "invoiceOutstandingAmount": 700000,
             "ledgerBalanceAmount": 0,
+            "oldestDueDate": "2027-01-10",
+            "overdueDays": 12,
+            "tenantDunningEnabled": true,
             "dunningEnabled": true,
             "enrollments": [
               {
@@ -14519,6 +14522,25 @@
             "maximum": 100000000000,
             "description": "Số dư sổ học viên (`GET /students/{id}/ledger`): dương = nợ cũ chưa vào hóa đơn, âm = trả thừa"
           },
+          "oldestDueDate": {
+            "description": "Hạn gốc của khoản nợ cũ nhất còn lại, bằng `oldestDueDate` của học viên ở `GET /receivables`; có thể sớm hơn hạn mọi hóa đơn còn nợ khi nợ được chuyển kỳ. Null khi `outstandingAmount` = 0",
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date",
+            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))$"
+          },
+          "overdueDays": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991,
+            "description": "Số ngày quá hạn tính từ `oldestDueDate`; 0 khi chưa tới hạn hoặc hết nợ"
+          },
+          "tenantDunningEnabled": {
+            "type": "boolean",
+            "description": "Công tắc nhắc nợ tự động của cả tenant (`enabled` của `GET /tenant/settings/dunning`). Chỉ nhắc tự động khi trường này và `dunningEnabled` cùng `true`"
+          },
           "dunningEnabled": {
             "type": "boolean",
             "description": "Học viên có được nhắc nợ không (khớp `studentDunningEnabled` của `PUT /enrollments/{id}/dunning`)"
@@ -14555,6 +14577,9 @@
           "outstandingAmount",
           "invoiceOutstandingAmount",
           "ledgerBalanceAmount",
+          "oldestDueDate",
+          "overdueDays",
+          "tenantDunningEnabled",
           "dunningEnabled",
           "enrollments",
           "invoices",
@@ -14626,6 +14651,12 @@
             "maximum": 100000000000,
             "description": "Σ thanh toán chưa hủy"
           },
+          "carriedAmount": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 100000000000,
+            "description": "Phần còn nợ đã chuyển sang hóa đơn kỳ sau; 0 nếu chưa chuyển. Không còn tính vào `remainingAmount`"
+          },
           "remainingAmount": {
             "type": "integer",
             "minimum": 0,
@@ -14636,6 +14667,12 @@
             "type": "string",
             "format": "date",
             "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))$"
+          },
+          "issuedAt": {
+            "type": "string",
+            "format": "date-time",
+            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$",
+            "description": "Lúc phát hành, theo múi giờ tenant; ngày thu của `POST /invoices/{id}/payments` không được trước ngày này"
           }
         },
         "required": [
@@ -14645,8 +14682,10 @@
           "status",
           "totalAmount",
           "paidAmount",
+          "carriedAmount",
           "remainingAmount",
-          "dueDate"
+          "dueDate",
+          "issuedAt"
         ],
         "additionalProperties": false
       },
