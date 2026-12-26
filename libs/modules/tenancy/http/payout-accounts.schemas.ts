@@ -7,7 +7,7 @@ const bankBin = z
   .regex(/^\d{6}$/, 'Mã ngân hàng (BIN NAPAS) gồm đúng 6 chữ số.')
   .meta({
     description:
-      'Mã BIN NAPAS 6 chữ số của ngân hàng (vd. Vietcombank `970436`). Server chỉ kiểm định dạng, không có danh mục ngân hàng: app/web giữ bảng BIN để chọn ngân hàng',
+      'Mã BIN NAPAS 6 chữ số của ngân hàng (vd. Vietcombank `970436`). Chọn từ danh mục `GET /banks`; server chỉ kiểm định dạng, BIN ngoài danh mục vẫn nhận',
     example: '970436',
   });
 

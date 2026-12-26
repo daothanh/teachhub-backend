@@ -1,5 +1,6 @@
 export * from './domain/invoice-calculator.js';
 export * from './domain/vietqr.js';
+export { withBankName } from './domain/banks.js';
 export * from './domain/invoice-issue.js';
 export * from './domain/payment.js';
 export * from './domain/dunning.js';

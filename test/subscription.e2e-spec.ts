@@ -331,6 +331,14 @@ describe('subscription: gói Free/Pro', () => {
         ]),
       ).toHaveLength(1);
       expect((await usage(X)).pendingBankTransferOrder.id).toBe(o.id);
+      // Đơn cũ lưu bankName null: tên được tra từ BIN lúc đọc.
+      await q(
+        `update bank_transfer_orders set payee = payee || '{"bankName":null}' where id = $1`,
+        [o.id],
+      );
+      expect((await usage(X)).pendingBankTransferOrder.payee.bankName).toBe(
+        'Vietcombank',
+      );
       expect((await usage(Y)).pendingBankTransferOrder).toBeNull();
       const ry = await call(Y, 'POST', '/subscription/bank-transfer-orders', {
         planCode: 'pro',

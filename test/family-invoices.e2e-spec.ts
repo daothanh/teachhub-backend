@@ -81,7 +81,12 @@ describe('family: hóa đơn của con', () => {
   /** Hóa đơn của `c` (kỳ riêng, tháng tăng dần); `status` mặc định đã phát hành. */
   const invoice = async (
     c: { studentId: string; who: Teacher },
-    o: { status?: string; total?: number; issuedAt?: string } = {},
+    o: {
+      status?: string;
+      total?: number;
+      issuedAt?: string;
+      bankName?: null;
+    } = {},
   ) => {
     seq++;
     const status = o.status ?? 'issued';
@@ -106,7 +111,7 @@ describe('family: hóa đơn của con', () => {
       const code = `TH-${String(100000 + seq)}`;
       await q(
         `update invoices set status = 'issued', code = $2, transfer_note = $3, qr_payload = $4,
-           payout = '{"bankBin":"970436","bankName":"Vietcombank","accountNo":"0011001234567","accountName":"NGUYEN VAN A","internalToken":"SECRET-X"}'::jsonb,
+           payout = jsonb_build_object('bankName', $6::text) || '{"bankBin":"970436","accountNo":"0011001234567","accountName":"NGUYEN VAN A","internalToken":"SECRET-X"}'::jsonb,
            issued_at = coalesce($5::timestamptz, now()) where id = $1`,
         [
           id,
@@ -114,6 +119,7 @@ describe('family: hóa đơn của con', () => {
           code.replace('-', ' '),
           `000201-${code}`,
           o.issuedAt ?? null,
+          o.bankName === undefined ? 'Vietcombank' : o.bankName,
         ],
       );
     }
@@ -312,6 +318,22 @@ describe('family: hóa đơn của con', () => {
     expect(all).not.toMatch(
       /LÝ DO NỘI BỘ|adjustmentReason|clampedAmount|ghi chú riêng|0912345678|replac|tenantId|createdAt/,
     );
+  });
+
+  it('hóa đơn cũ lưu bankName null: phụ huynh và giáo viên đều thấy tên ngân hàng tra từ BIN', async () => {
+    const p = await mkParent();
+    const id = await invoice(await child(A, p), { bankName: null });
+    for (const [token, url] of [
+      [p.token, `/family/invoices/${id}`],
+      [A.token, `/invoices/${id}`],
+    ] as const) {
+      const r = await call(token, 'GET', url);
+      expect(r.statusCode, r.body).toBe(200);
+      expect(r.json().payout).toMatchObject({
+        bankBin: '970436',
+        bankName: 'Vietcombank',
+      });
+    }
   });
 
   it('cô lập: phụ huynh Y không xem được hóa đơn của con X (cùng/khác tenant); nháp và id lạ cùng 404', async () => {

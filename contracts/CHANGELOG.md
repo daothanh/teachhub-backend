@@ -2,6 +2,12 @@
 
 `contracts/openapi.json` sinh từ schema zod bằng `pnpm openapi:gen`; file này ghi endpoint thêm mới theo sprint. Chỉ thêm, không đổi endpoint cũ (CI chặn bằng `oasdiff`).
 
+## Danh mục ngân hàng và tên ngân hàng trên hóa đơn (Đợt 1; chỉ thêm, không có thay đổi phá vỡ)
+
+- `GET /banks` (công khai) → `{ items: [{ bin, shortName, name }] }`, 77 dòng, chép từ `https://api.vietqr.io/v2/banks` ngày 26/12/2026 vào hằng số `libs/modules/billing/domain/banks.ts`.
+- `payout.bankName` của hóa đơn (giáo viên và phụ huynh) là `shortName` theo BIN: lưu lúc phát hành, hóa đơn cũ đang lưu null thì điền lúc đọc. `payee.bankName` của đơn chuyển khoản gói Pro cũng vậy khi chưa cấu hình `PAYEE_BANK_NAME`. BIN ngoài danh mục: vẫn null, không chặn phát hành; client hiện BIN.
+- `POST`/`PATCH /payout-accounts`: luật kiểm `bankBin` không đổi (6 chữ số, không bắt buộc nằm trong danh mục). Không migration.
+
 ## Xóa tài khoản thu hồi lời mời đang chờ (Đợt 1; không đổi schema)
 
 - `DELETE /me` của nhân sự duy nhất trong không gian thu hồi mọi lời mời phụ huynh đang chờ của không gian đó. `POST /invites/preview`, `/invites/accept`, `/invites/redeem-code` trả 410 `INVITE_INVALID` cho mọi lời mời của không gian đã xóa, kể cả không gian xóa trước bản này (trước đây link còn hạn vẫn liên kết được).

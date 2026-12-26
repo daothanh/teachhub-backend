@@ -53,6 +53,7 @@ import {
   setCarryLine,
   setPrevAdjustmentLines,
 } from './carry-over.queries.js';
+import { withBankName } from '../domain/banks.js';
 import { buildVietQrPayload } from '../domain/vietqr.js';
 import { DunningService } from './dunning.service.js';
 import { buildDraft, computeDrafts } from './invoice-drafts.js';
@@ -310,7 +311,6 @@ export class BillingService {
    * Phát hành hóa đơn nháp của kỳ trong MỘT giao dịch (US-7.2 AC4, US-7.3). Khóa kỳ rồi khóa hóa đơn `order by id for update`
    * (cùng thứ tự với trigger `invoice_lines_guard`, comment 0024) nên hai request song song cùng kỳ nối đuôi nhau: request sau
    * đọc lại trạng thái đã commit, không phát hành trùng. Hóa đơn 0 đ giữ nguyên bản nháp, không phát sinh outbox (US-1.3 AC3).
-   * shortcut: `payout.bankName` luôn null vì chưa có bảng BIN NAPAS; thêm bảng tra khi có nguồn dữ liệu.
    * Khóa advisory theo tenant (lấy đầu giao dịch, trước khóa kỳ) tuần tự hóa cấp mã nên không trùng mã giữa các kỳ song song.
    */
   async issue(
@@ -400,12 +400,12 @@ export class BillingService {
     }
 
     const codes = await this.freshCodes(tx, tenantId, todo.length);
-    const payout = {
+    const payout = withBankName({
       bankBin: account.bankBin,
       bankName: null,
       accountNo: account.accountNo,
       accountName: account.accountName,
-    };
+    });
     const issued: IssueInvoicesResult['invoices'] = [];
     const carriedIds = new Set<string>();
     const events: (typeof outboxEvents.$inferInsert)[] = [];
@@ -928,7 +928,9 @@ export class BillingService {
           : remainingOf(inv.totalAmount, inv.paidAmount, inv.carriedAmount),
       dueDate: period!.dueDate,
       issuedAt: at(inv.issuedAt),
-      payout: inv.payout as Invoice['payout'],
+      payout: inv.payout
+        ? withBankName(inv.payout as NonNullable<Invoice['payout']>)
+        : null,
       voidedAt: at(inv.voidedAt),
       voidReason: inv.voidReason,
       replacesInvoiceId: inv.replacesInvoiceId,

@@ -5,6 +5,7 @@ import { PaymentClaimsService } from './application/payment-claims.service.js';
 import { PaymentsService } from './application/payments.service.js';
 import { ReceivablesService } from './application/receivables.service.js';
 import { BillingService } from './application/billing.service.js';
+import { BanksController } from './http/banks.controller.js';
 import { BillingController } from './http/billing.controller.js';
 import { DunningController } from './http/dunning.controller.js';
 import { FamilyInvoicesController } from './http/family-invoices.controller.js';
@@ -14,6 +15,7 @@ import { ReceivablesController } from './http/receivables.controller.js';
 
 @Module({
   controllers: [
+    BanksController,
     BillingController,
     FamilyInvoicesController,
     PaymentsController,
