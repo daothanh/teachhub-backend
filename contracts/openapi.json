@@ -6690,7 +6690,7 @@
     },
     "/v1/sessions/{id}/reschedule": {
       "post": {
-        "description": "Chỉ buổi `planned`: buổi đã dạy → 409 `CONFLICT_STALE`, buổi đã hủy → 409 `SESSION_CANCELLED`, buổi đã có điểm danh → 409 `SESSION_HAS_ATTENDANCE` (sửa điểm danh trước). `startsAt` ở quá khứ → 422 `VALIDATION_FAILED`. Ghi `schedule_changed` vào outbox, phụ huynh của lớp nhận thông báo (loại `schedule_changed`, `change = rescheduled`) trong ≤ 1 phút. Buổi của tenant khác → 404.",
+        "description": "Chỉ buổi `planned`: buổi đã dạy → 409 `CONFLICT_STALE`, buổi đã hủy → 409 `SESSION_CANCELLED`, buổi đã có điểm danh → 409 `SESSION_HAS_ATTENDANCE` (sửa điểm danh trước). `startsAt` ở quá khứ → 422 `VALIDATION_FAILED`. Ghi `schedule_changed` vào outbox, phụ huynh và học sinh của lớp nhận thông báo (loại `schedule_changed`, `change = rescheduled`) trong ≤ 1 phút. Buổi của tenant khác → 404.",
         "operationId": "schedule_reschedule",
         "parameters": [
           {
@@ -6799,7 +6799,7 @@
     },
     "/v1/sessions/{id}/cancel": {
       "post": {
-        "description": "Buổi đã có điểm danh (kể cả buổi đã dạy) → 409 `SESSION_HAS_ATTENDANCE`: app phải hướng dẫn giáo viên sửa điểm danh trước rồi mới hủy, không tự xóa điểm danh. Hủy buổi đã hủy → 200 với buổi hiện tại (idempotent, không gửi thông báo lần hai). Ghi `schedule_changed` (`change = cancelled`) vào outbox, phụ huynh của lớp nhận thông báo ≤ 1 phút. Buổi của tenant khác → 404.",
+        "description": "Buổi đã có điểm danh (kể cả buổi đã dạy) → 409 `SESSION_HAS_ATTENDANCE`: app phải hướng dẫn giáo viên sửa điểm danh trước rồi mới hủy, không tự xóa điểm danh. Hủy buổi đã hủy → 200 với buổi hiện tại (idempotent, không gửi thông báo lần hai). Ghi `schedule_changed` (`change = cancelled`) vào outbox, phụ huynh và học sinh của lớp nhận thông báo ≤ 1 phút. Buổi của tenant khác → 404.",
         "operationId": "schedule_cancel",
         "parameters": [
           {
@@ -6908,7 +6908,7 @@
     },
     "/v1/sessions/{id}/makeup": {
       "post": {
-        "description": "`id` là buổi gốc, phải đang `cancelled` (khác → 409 `CONFLICT_STALE`); mỗi buổi gốc có tối đa một buổi bù. Trả buổi mới `isMakeup = true`, `makeupOf = id`, cùng lớp và thời lượng gốc nếu không gửi `durationMin`. Ghi `schedule_changed` (`change = makeup`) vào outbox. AC3 (không tính thêm tiền) kiểm ở `billing`, Sprint 5.",
+        "description": "`id` là buổi gốc, phải đang `cancelled` (khác → 409 `CONFLICT_STALE`); mỗi buổi gốc có tối đa một buổi bù. Trả buổi mới `isMakeup = true`, `makeupOf = id`, cùng lớp và thời lượng gốc nếu không gửi `durationMin`. Ghi `schedule_changed` (`change = makeup`) vào outbox, phụ huynh và học sinh của lớp nhận thông báo ≤ 1 phút. AC3 (không tính thêm tiền) kiểm ở `billing`, Sprint 5.",
         "operationId": "schedule_makeup",
         "parameters": [
           {
