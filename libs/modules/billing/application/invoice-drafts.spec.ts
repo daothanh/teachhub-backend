@@ -63,4 +63,19 @@ describe('buildDraft', () => {
     expect(buildDraft(bp, draft(MAX_VND), [], 1)).toBeNull();
     expect(buildDraft(bp, draft(MAX_VND), [], 0)?.plan.total).toBe(MAX_VND);
   });
+
+  it('đợt trả góp: đúng 1 khóa thì ghi đợt 2/3, 2 khóa thì để trống', () => {
+    const one = { no: 2, count: 3 };
+    const of = (courses: InvoiceDraft['courses']) => {
+      const { invoice } = buildDraft(
+        bp,
+        { ...draft(1_000_000), courses },
+        [],
+        0,
+      )!;
+      return [invoice.installmentNo, invoice.installmentCount];
+    };
+    expect(of([one])).toEqual([2, 3]);
+    expect(of([one, { no: 1, count: 2 }])).toEqual([null, null]);
+  });
 });

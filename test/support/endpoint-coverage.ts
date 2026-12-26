@@ -286,8 +286,8 @@ export const ENDPOINT_COVERAGE: Record<string, CrossCoverage> = {
     test: 'AC-6: tenant B không xem kỳ thu, hóa đơn, điều chỉnh của A (404); id lạ cũng 404',
   },
   'POST /v1/invoices/{id}/void': {
-    notApplicable:
-      'hợp đồng S4-FL-10, thân hàm trả 501 tới S5-BE-07; test chéo tenant/học viên làm cùng task đó',
+    file: 'invoice-replacement.e2e-spec.ts',
+    test: 'V17: tenant khác hủy kèm thay thế → 404',
   },
   'GET /v1/family/invoices': {
     file: 'family-invoices.e2e-spec.ts',

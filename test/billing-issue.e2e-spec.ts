@@ -700,7 +700,7 @@ describe('billing: phát hành và hủy hóa đơn', () => {
       });
     });
 
-    it('AC-7: hóa đơn nháp → 409 CONFLICT_STALE; createReplacementDraft chờ TL xác nhận → 422 và không hủy', async () => {
+    it('AC-7: hóa đơn nháp → 409 CONFLICT_STALE; createReplacementDraft trên hóa đơn không có khoản nào tính lại được → 409 nothing_to_bill và không hủy', async () => {
       const { periodId, invoiceIds } = await mkPeriod(A, [50_000, 60_000]);
       const draft = await call(A, `/invoices/${invoiceIds[0]}/void`, {
         reason: 'x',
@@ -714,7 +714,8 @@ describe('billing: phát hành và hủy hóa đơn', () => {
         reason: 'x',
         createReplacementDraft: true,
       });
-      expect(rep.statusCode).toBe(422);
+      expect(rep.statusCode).toBe(409);
+      expect(rep.json().details).toEqual({ reason: 'nothing_to_bill' });
       expect((await invoice(invoiceIds[1]!)).status).toBe('issued');
     });
   });

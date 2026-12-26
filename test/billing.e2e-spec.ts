@@ -518,6 +518,7 @@ describe('billing: job billing.close + API kỳ thu, hóa đơn, điều chỉnh
             draftCount: 3,
             issuedCount: 1,
             voidCount: 0,
+            replacementDraftCount: 0,
             draftTotalAmount: 3_500_000,
             issuedTotalAmount: 900_000,
           },

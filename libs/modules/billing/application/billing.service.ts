@@ -1,5 +1,5 @@
-import { Injectable } from '@nestjs/common';
-import { and, asc, desc, eq, inArray, ne, sql } from 'drizzle-orm';
+import { Injectable, Logger } from '@nestjs/common';
+import { and, asc, desc, eq, gt, inArray, ne, sql } from 'drizzle-orm';
 import {
   AppException,
   MAX_VND,
@@ -39,6 +39,7 @@ import {
   type InvoiceIssuedPayload,
   transferNoteOf,
 } from '../domain/invoice-issue.js';
+import { monthEnd } from '../domain/billing-period.js';
 import { remainingOf } from '../domain/payment.js';
 import {
   planCarryOver,
@@ -46,12 +47,15 @@ import {
   stableUuid,
 } from '../domain/carry-over.js';
 import {
+  loadCarryState,
+  loadPrevAdjustments,
   previewDrafts,
   setCarryLine,
   setPrevAdjustmentLines,
 } from './carry-over.queries.js';
 import { buildVietQrPayload } from '../domain/vietqr.js';
 import { DunningService } from './dunning.service.js';
+import { buildDraft, computeDrafts } from './invoice-drafts.js';
 
 const MAX_ADJUSTMENTS = 20;
 const DEFAULT_TZ = 'Asia/Ho_Chi_Minh';
@@ -65,12 +69,25 @@ type PeriodRow = typeof billingPeriods.$inferSelect;
 type InvoiceRow = typeof invoices.$inferSelect;
 type LineRow = typeof invoiceLines.$inferSelect;
 
+/** `details.reason` của 409 khi không hủy được hóa đơn; không ghi gì. */
+type VoidRefusal =
+  | 'already_void'
+  | 'not_issued'
+  | 'carry_over'
+  | 'newer_period'
+  | 'nothing_to_bill'
+  | 'over_limit';
+const refuse = (reason: VoidRefusal) =>
+  new AppException('CONFLICT_STALE', { reason });
+
 /**
  * Kỳ thu và hóa đơn của giáo viên (S5-BE-06, US-7.2). Mọi truy vấn lọc `tenant_id` tường minh, RLS là lớp thứ hai;
  * id của tenant khác → 404. Không log tên học viên hay lý do điều chỉnh.
  */
 @Injectable()
 export class BillingService {
+  private readonly log = new Logger(BillingService.name);
+
   constructor(private readonly dunning: DunningService) {}
 
   async listPeriods(
@@ -125,7 +142,13 @@ export class BillingService {
     // tạo/điều chỉnh/phát hành (shortcut: không tính lại cho cả trang kỳ).
     const live = await this.liveDraftTotals(tx, tenantId, id, row.periodMonth);
     const st = stats.get(id);
-    if (st) st.draftTotalAmount = [...live.values()].reduce((n, v) => n + v, 0);
+    if (st) {
+      const drafts = [...live.values()];
+      st.draftTotalAmount = drafts.reduce((n, d) => n + d.total, 0);
+      st.replacementDraftCount = drafts.filter(
+        (d) => d.replacement && d.total > 0,
+      ).length;
+    }
 
     const where = and(
       eq(invoices.tenantId, tenantId),
@@ -145,6 +168,7 @@ export class BillingService {
         studentId: invoices.studentId,
         studentName: students.fullName,
         totalAmount: invoices.totalAmount,
+        replacesInvoiceId: invoices.replacesInvoiceId,
         // Có mức riêng ở ít nhất một ghi danh còn hiệu lực trong kỳ.
         hasOverride: sql<boolean>`exists (
           select 1 from enrollments e
@@ -170,7 +194,7 @@ export class BillingService {
       invoices: paginated(
         items.map((i) => ({
           ...i,
-          totalAmount: live.get(i.id) ?? i.totalAmount,
+          totalAmount: live.get(i.id)?.total ?? i.totalAmount,
           status: i.status as Invoice['status'],
         })),
         cnt?.n ?? 0,
@@ -291,19 +315,7 @@ export class BillingService {
     body: IssueInvoicesRequest,
   ): Promise<IssueInvoicesResult> {
     const { tenantId } = actor;
-    // Tuần tự hóa phát hành trong tenant: cấp mã không trùng giữa các kỳ chạy song song. Luôn lấy trước khóa kỳ.
-    await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${tenantId}))`);
-    const [period] = await tx
-      .select()
-      .from(billingPeriods)
-      .where(
-        and(
-          eq(billingPeriods.tenantId, tenantId),
-          eq(billingPeriods.id, periodId),
-        ),
-      )
-      .for('update');
-    if (!period) throw new AppException('NOT_FOUND');
+    const period = await this.lockPeriod(tx, tenantId, periodId);
 
     const [account] = await tx
       .select()
@@ -577,8 +589,9 @@ export class BillingService {
 
   /**
    * Hủy hóa đơn đã phát hành (US-7.3 AC4), có lý do và ghi audit; không đụng số tiền (trigger cũng chặn). Đã hủy gọi lại → trả
-   * bản hiện tại. `draft` và các trạng thái đã có thanh toán → 409 CONFLICT_STALE.
-   * shortcut: `createReplacementDraft = true` chờ TL xác nhận nên trả 422 thay vì tạo bản nháp thay thế; làm khi TL chốt.
+   * bản hiện tại kèm id hóa đơn thay thế (nếu có). Từ chối → 409 CONFLICT_STALE kèm `details.reason`, không ghi gì.
+   * `createReplacementDraft`: cùng giao dịch tạo bản nháp thay thế cho cùng kỳ, chỉ khi đó là kỳ mới nhất của tenant. Khóa cùng thứ
+   * tự với `issue()` (tenant → kỳ → hóa đơn) nên không kỳ sau nào kịp phát hành điều chỉnh cho buổi của kỳ này (tính hai lần).
    */
   async voidInvoice(
     tx: Tx,
@@ -586,17 +599,22 @@ export class BillingService {
     id: string,
     body: VoidInvoiceRequest,
   ): Promise<VoidInvoiceResult> {
-    if (body.createReplacementDraft)
-      throw new AppException('VALIDATION_FAILED', undefined, {
-        createReplacementDraft: ['Chưa hỗ trợ tạo bản nháp thay thế.'],
-      });
+    const period = body.createReplacementDraft
+      ? await this.lockPeriod(
+          tx,
+          actor.tenantId,
+          (await this.loadInvoice(tx, actor.tenantId, id, false)).periodId,
+        )
+      : null;
     const inv = await this.loadInvoice(tx, actor.tenantId, id, true);
-    if (inv.status === 'void')
+    if (inv.status === 'void') {
+      if (period && !inv.replacementInvoiceId) throw refuse('already_void');
       return {
         invoice: await this.toInvoice(tx, actor.tenantId, inv),
-        replacementInvoiceId: null,
+        replacementInvoiceId: inv.replacementInvoiceId,
       };
-    if (inv.status !== 'issued') throw new AppException('CONFLICT_STALE');
+    }
+    if (inv.status !== 'issued') throw refuse('not_issued');
     // shortcut: hóa đơn đã chuyển nợ sang kỳ sau, hoặc mang số dư chuyển kỳ (dòng carry_over ≠ 0), chưa hủy được (hủy phải trả
     // khoản chuyển kỳ về sổ/hóa đơn cũ); chặn để không mất nợ, trigger `invoices_guard` cũng chặn. Làm khi có yêu cầu.
     const [carryLine] = await tx
@@ -611,12 +629,28 @@ export class BillingService {
         ),
       )
       .limit(1);
-    if (carryLine || inv.carriedAmount > 0)
-      throw new AppException('CONFLICT_STALE');
+    if (carryLine || inv.carriedAmount > 0) throw refuse('carry_over');
+    if (period) {
+      const [newer] = await tx
+        .select({ id: billingPeriods.id })
+        .from(billingPeriods)
+        .where(
+          and(
+            eq(billingPeriods.tenantId, actor.tenantId),
+            gt(billingPeriods.periodMonth, period.periodMonth),
+          ),
+        )
+        .limit(1);
+      if (newer) throw refuse('newer_period');
+    }
     await tx
       .update(invoices)
       .set({ status: 'void', voidedAt: new Date(), voidReason: body.reason })
       .where(and(eq(invoices.tenantId, actor.tenantId), eq(invoices.id, id)));
+    // Sau khi hủy: `loadPrevAdjustments` trừ phần đã điều chỉnh ở hóa đơn còn hiệu lực, hóa đơn này còn `issued` thì bản thay thế thiếu dòng.
+    const replacementInvoiceId = period
+      ? await this.createReplacement(tx, actor.tenantId, inv, period)
+      : null;
     await this.dunning.reconcile(tx, actor.tenantId, [id]);
     await writeAudit(tx, {
       tenantId: actor.tenantId,
@@ -624,12 +658,123 @@ export class BillingService {
       entityId: id,
       action: 'update',
       before: { status: 'issued', code: inv.code },
-      after: { status: 'void', code: inv.code, reason: body.reason },
+      after: {
+        status: 'void',
+        code: inv.code,
+        reason: body.reason,
+        replacementInvoiceId,
+      },
     });
     return {
       invoice: await this.getInvoice(tx, actor.tenantId, id),
-      replacementInvoiceId: null,
+      replacementInvoiceId,
     };
+  }
+
+  /**
+   * Bản nháp thay hóa đơn `old` vừa hủy, tính lại theo điểm danh, ghi danh và học phí hiện tại (không chép dòng điều chỉnh tay);
+   * trả id. Ném lỗi thì cả lệnh hủy rollback. Gọi khi đang giữ khóa của `lockPeriod`.
+   */
+  private async createReplacement(
+    tx: Tx,
+    tenantId: string,
+    old: InvoiceRow,
+    period: PeriodRow,
+  ): Promise<string> {
+    const { studentId } = old;
+    const { periodMonth } = period;
+    const { drafts, classById } = await computeDrafts(
+      tx,
+      tenantId,
+      await this.timezone(tx, tenantId),
+      { periodMonth, periodEnd: monthEnd(periodMonth) },
+      {
+        // Hóa đơn vừa hủy không được tính là "đã có hóa đơn".
+        skip: () => Promise.resolve(new Set<string>()),
+        studentId,
+        warn: (message) => this.log.warn(message),
+      },
+    );
+    const draft = drafts.get(studentId);
+    if (!draft) throw refuse('nothing_to_bill');
+    const prevAdj = await loadPrevAdjustments(
+      tx,
+      tenantId,
+      periodMonth,
+      [studentId],
+      classById,
+    );
+    const carry = await loadCarryState(tx, tenantId, [studentId], periodMonth);
+    const built = buildDraft(
+      period,
+      draft,
+      prevAdj.get(studentId) ?? [],
+      carry.get(studentId)!.carry,
+      { replacesInvoiceId: old.id },
+    );
+    if (!built) throw refuse('over_limit');
+    const id = built.invoice.id;
+    await tx.insert(invoices).values(built.invoice);
+    await tx.insert(invoiceLines).values(built.lines);
+    await tx
+      .update(invoices)
+      .set({ replacementInvoiceId: id })
+      .where(and(eq(invoices.tenantId, tenantId), eq(invoices.id, old.id)));
+    if (period.status === 'closed' && built.plan.issuable)
+      await tx
+        .update(billingPeriods)
+        .set({ status: 'drafting' })
+        .where(
+          and(
+            eq(billingPeriods.tenantId, tenantId),
+            eq(billingPeriods.id, period.id),
+          ),
+        );
+    await writeAudit(tx, {
+      tenantId,
+      entity: 'invoice',
+      entityId: id,
+      action: 'insert',
+      before: null,
+      after: {
+        status: 'draft',
+        totalAmount: built.plan.total,
+        replacesInvoiceId: old.id,
+      },
+    });
+    return id;
+  }
+
+  /**
+   * Khóa advisory theo tenant rồi khóa dòng kỳ (luôn theo thứ tự này): tuần tự hóa phát hành và hủy kèm thay thế trong tenant, cấp
+   * mã không trùng giữa các kỳ chạy song song.
+   */
+  private async lockPeriod(
+    tx: Tx,
+    tenantId: string,
+    periodId: string,
+  ): Promise<PeriodRow> {
+    await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${tenantId}))`);
+    const [period] = await tx
+      .select()
+      .from(billingPeriods)
+      .where(
+        and(
+          eq(billingPeriods.tenantId, tenantId),
+          eq(billingPeriods.id, periodId),
+        ),
+      )
+      .for('update');
+    if (!period) throw new AppException('NOT_FOUND');
+    return period;
+  }
+
+  private async timezone(tx: Tx, tenantId: string): Promise<string> {
+    const [tenant] = await tx
+      .select({ tz: tenants.timezone })
+      .from(tenants)
+      .where(eq(tenants.id, tenantId));
+    return tenant?.tz ?? DEFAULT_TZ;
   }
 
   /** `n` mã chưa dùng trong tenant (đọc trước, ràng buộc unique là lớp cuối). */
@@ -686,11 +831,7 @@ export class BillingService {
       .where(
         and(eq(students.tenantId, tenantId), eq(students.id, inv.studentId)),
       );
-    const [tenant] = await tx
-      .select({ tz: tenants.timezone })
-      .from(tenants)
-      .where(eq(tenants.id, tenantId));
-    const tz = tenant?.tz ?? DEFAULT_TZ;
+    const tz = await this.timezone(tx, tenantId);
     const lines = await tx
       .select()
       .from(invoiceLines)
@@ -795,15 +936,19 @@ export class BillingService {
     };
   }
 
-  /** Tổng xem trước hiện tại của mọi bản nháp trong kỳ: max(0, Σ dòng ngoài carry_over + số dư chuyển kỳ hiện tại). */
+  /** Tổng xem trước hiện tại của mọi bản nháp trong kỳ: max(0, Σ dòng ngoài carry_over + số dư chuyển kỳ hiện tại); có phải bản thay thế không. */
   private async liveDraftTotals(
     tx: Tx,
     tenantId: string,
     periodId: string,
     periodMonth: string,
-  ): Promise<Map<string, number>> {
+  ): Promise<Map<string, { total: number; replacement: boolean }>> {
     const drafts = await tx
-      .select({ id: invoices.id, studentId: invoices.studentId })
+      .select({
+        id: invoices.id,
+        studentId: invoices.studentId,
+        replaces: invoices.replacesInvoiceId,
+      })
       .from(invoices)
       .where(
         and(
@@ -816,7 +961,13 @@ export class BillingService {
     return new Map(
       drafts.map((d) => {
         const pv = previews.get(d.id)!;
-        return [d.id, planCarryOver(pv.charges, pv.carry).total];
+        return [
+          d.id,
+          {
+            total: planCarryOver(pv.charges, pv.carry).total,
+            replacement: d.replaces !== null,
+          },
+        ];
       }),
     );
   }
@@ -831,6 +982,7 @@ export class BillingService {
         draftCount: sql<number>`count(*) filter (where ${invoices.status} = 'draft')::int`,
         issuedCount: sql<number>`count(*) filter (where ${invoices.status} not in ('draft', 'void'))::int`,
         voidCount: sql<number>`count(*) filter (where ${invoices.status} = 'void')::int`,
+        replacementDraftCount: sql<number>`count(*) filter (where ${invoices.status} = 'draft' and ${invoices.replacesInvoiceId} is not null and ${invoices.totalAmount} > 0)::int`,
         draftTotalAmount: sql<number>`coalesce(sum(${invoices.totalAmount}) filter (where ${invoices.status} = 'draft'), 0)::bigint`,
         issuedTotalAmount: sql<number>`coalesce(sum(${invoices.totalAmount}) filter (where ${invoices.status} not in ('draft', 'void')), 0)::bigint`,
       })
@@ -850,6 +1002,7 @@ export class BillingService {
         draftCount: r.draftCount,
         issuedCount: r.issuedCount,
         voidCount: r.voidCount,
+        replacementDraftCount: r.replacementDraftCount,
         draftTotalAmount: Number(r.draftTotalAmount),
         issuedTotalAmount: Number(r.issuedTotalAmount),
       });
@@ -862,6 +1015,7 @@ type Stats = Pick<
   | 'draftCount'
   | 'issuedCount'
   | 'voidCount'
+  | 'replacementDraftCount'
   | 'draftTotalAmount'
   | 'issuedTotalAmount'
 >;
@@ -870,6 +1024,7 @@ const EMPTY: Stats = {
   draftCount: 0,
   issuedCount: 0,
   voidCount: 0,
+  replacementDraftCount: 0,
   draftTotalAmount: 0,
   issuedTotalAmount: 0,
 };
