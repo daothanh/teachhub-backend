@@ -45,7 +45,7 @@ describe('api (e2e)', () => {
     ]);
   });
 
-  it('GET /v1/banks công khai, trả danh mục { bin, shortName, name }', async () => {
+  it('GET /v1/banks công khai, trả danh mục kèm transferSupported', async () => {
     const res = await app.inject({ method: 'GET', url: '/v1/banks' });
     expect(res.statusCode).toBe(200);
     expect(res.json().items).toHaveLength(77);
@@ -53,6 +53,7 @@ describe('api (e2e)', () => {
       bin: '970436',
       shortName: 'Vietcombank',
       name: 'Ngân hàng TMCP Ngoại Thương Việt Nam',
+      transferSupported: true,
     });
   });
 

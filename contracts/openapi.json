@@ -14930,12 +14930,17 @@
                 },
                 "name": {
                   "type": "string"
+                },
+                "transferSupported": {
+                  "type": "boolean",
+                  "description": "Ngân hàng có hỗ trợ chuyển khoản theo VietQR. Màn chọn tài khoản nhận tiền chỉ hiện mục `true`; mục `false` chỉ để tra tên từ BIN"
                 }
               },
               "required": [
                 "bin",
                 "shortName",
-                "name"
+                "name",
+                "transferSupported"
               ],
               "additionalProperties": false
             }
@@ -14950,7 +14955,8 @@
             {
               "bin": "970436",
               "shortName": "Vietcombank",
-              "name": "Ngân hàng TMCP Ngoại Thương Việt Nam"
+              "name": "Ngân hàng TMCP Ngoại Thương Việt Nam",
+              "transferSupported": true
             }
           ]
         }

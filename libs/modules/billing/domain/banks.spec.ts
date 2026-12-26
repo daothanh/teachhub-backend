@@ -11,6 +11,14 @@ describe('danh mục ngân hàng', () => {
     }
   });
 
+  it('transferSupported theo nguồn: 49 mục true; mục false vẫn tra được tên', () => {
+    expect(BANKS.filter((b) => b.transferSupported)).toHaveLength(49);
+    const off = BANKS.find((b) => !b.transferSupported)!;
+    expect(withBankName({ bankBin: off.bin, bankName: null }).bankName).toBe(
+      off.shortName,
+    );
+  });
+
   it('điền tên còn trống; giữ tên đã có; BIN lạ vẫn null', () => {
     const of = (bankBin: string, bankName: string | null) =>
       withBankName({ bankBin, bankName, accountNo: '000000' });

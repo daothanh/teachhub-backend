@@ -11,6 +11,10 @@ export const bankListSchema = z
         bin: z.string().regex(/^\d{6}$/),
         shortName: z.string(),
         name: z.string(),
+        transferSupported: z.boolean().meta({
+          description:
+            'Ngân hàng có hỗ trợ chuyển khoản theo VietQR. Màn chọn tài khoản nhận tiền chỉ hiện mục `true`; mục `false` chỉ để tra tên từ BIN',
+        }),
       }),
     ),
   })
@@ -22,6 +26,7 @@ export const bankListSchema = z
           bin: '970436',
           shortName: 'Vietcombank',
           name: 'Ngân hàng TMCP Ngoại Thương Việt Nam',
+          transferSupported: true,
         },
       ],
     },

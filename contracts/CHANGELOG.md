@@ -9,7 +9,7 @@
 
 ## Danh mục ngân hàng và tên ngân hàng trên hóa đơn (Đợt 1; chỉ thêm, không có thay đổi phá vỡ)
 
-- `GET /banks` (công khai) → `{ items: [{ bin, shortName, name }] }`, 77 dòng, chép từ `https://api.vietqr.io/v2/banks` ngày 26/12/2026 vào hằng số `libs/modules/billing/domain/banks.ts`.
+- `GET /banks` (công khai) → `{ items: [{ bin, shortName, name, transferSupported }] }`, 77 dòng (49 dòng `transferSupported = true`, theo cờ của nguồn; client chỉ cho chọn các dòng này, dòng còn lại để tra tên), chép từ `https://api.vietqr.io/v2/banks` ngày 26/12/2026 vào hằng số `libs/modules/billing/domain/banks.ts`.
 - `payout.bankName` của hóa đơn (giáo viên và phụ huynh) là `shortName` theo BIN: lưu lúc phát hành, hóa đơn cũ đang lưu null thì điền lúc đọc. `payee.bankName` của đơn chuyển khoản gói Pro cũng vậy khi chưa cấu hình `PAYEE_BANK_NAME`. BIN ngoài danh mục: vẫn null, không chặn phát hành; client hiện BIN.
 - `POST`/`PATCH /payout-accounts`: luật kiểm `bankBin` không đổi (6 chữ số, không bắt buộc nằm trong danh mục). Không migration.
 
