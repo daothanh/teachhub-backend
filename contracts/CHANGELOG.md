@@ -2,6 +2,11 @@
 
 `contracts/openapi.json` sinh từ schema zod bằng `pnpm openapi:gen`; file này ghi endpoint thêm mới theo sprint. Chỉ thêm, không đổi endpoint cũ (CI chặn bằng `oasdiff`).
 
+## Link mời mở được trang web: `/i/#t=` (Đợt 1; không đổi schema)
+
+- `InviteCreated.url` đổi từ `https://dayhoc.app/i#t=<token>` thành `https://dayhoc.app/i/#t=<token>`: `/i` trả 404, còn trang landing và AASA khớp `/i/`. Client dán link phải nhận cả hai dạng vì link cũ còn hạn tới 7 ngày.
+- `INVITE_BASE_URL` không có `/` cuối vẫn dùng được, api tự thêm. Không migration.
+
 ## Danh mục ngân hàng và tên ngân hàng trên hóa đơn (Đợt 1; chỉ thêm, không có thay đổi phá vỡ)
 
 - `GET /banks` (công khai) → `{ items: [{ bin, shortName, name }] }`, 77 dòng, chép từ `https://api.vietqr.io/v2/banks` ngày 26/12/2026 vào hằng số `libs/modules/billing/domain/banks.ts`.

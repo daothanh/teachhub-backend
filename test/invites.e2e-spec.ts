@@ -112,12 +112,15 @@ describe('lời mời phụ huynh và đồng ý điều khoản', () => {
   };
 
   beforeAll(async () => {
+    // Giá trị kiểu cũ (không có / cuối) mà môi trường đang chạy có thể còn đặt: link vẫn phải là …/i/#t=…
+    process.env.INVITE_BASE_URL = 'https://app-dev.example.com/i';
     t = await startTestApp();
     redis = new Redis(t.redis.getConnectionUrl());
     A = await mkTeacher('Cô Lan');
     B = await mkTeacher('Thầy Bình');
   }, 180_000);
   afterAll(async () => {
+    delete process.env.INVITE_BASE_URL;
     redis?.disconnect();
     await t?.stop();
   });
@@ -128,8 +131,7 @@ describe('lời mời phụ huynh và đồng ý điều khoản', () => {
       const inv = await invite(A, s.id, s.guardians[0]!.id);
       expect(inv.token).toMatch(/^[A-Za-z0-9_-]{43}$/);
       expect(inv.shortCode).toMatch(/^[0-9A-HJKMNP-TV-Z]{8}$/);
-      expect(inv.url).toMatch(/^https:\/\/dayhoc\.app\/i#t=/);
-      expect(inv.url.endsWith(inv.token)).toBe(true);
+      expect(inv.url).toBe(`https://app-dev.example.com/i/#t=${inv.token}`);
       const r = await row(inv.id);
       expect(r.token_hash).toBe(sha256(inv.token));
       expect(r.short_code_hash).toMatch(/^[0-9a-f]{64}$/);

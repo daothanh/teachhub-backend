@@ -74,7 +74,7 @@ export const inviteCreatedSchema = inviteSchema
     }),
     url: z.url().max(300).meta({
       description:
-        'Link chia sẻ `https://dayhoc.app/i#t=<token>`: token nằm ở fragment nên không vào log máy chủ, CDN hay header Referer; client sinh mã QR từ chính chuỗi này. Trang landing phải đặt `Referrer-Policy: no-referrer` và `Cache-Control: no-store`, đọc fragment rồi gọi `POST /invites/preview` bằng body',
+        'Link chia sẻ `https://dayhoc.app/i/#t=<token>`: token nằm ở fragment nên không vào log máy chủ, CDN hay header Referer; client sinh mã QR từ chính chuỗi này. Trang landing phải đặt `Referrer-Policy: no-referrer` và `Cache-Control: no-store`, đọc fragment rồi gọi `POST /invites/preview` bằng body',
     }),
   })
   .meta({
@@ -90,7 +90,7 @@ export const inviteCreatedSchema = inviteSchema
       token: 'q3Zp8mT1xV0kLw5Hn2RcYb7JdFgSaE9uXoIiKtUeMhA',
       shortCode: '7K3QZ9XM',
       shortCodeExpiresAt: '2026-12-16T09:00:00+07:00',
-      url: 'https://dayhoc.app/i#t=q3Zp8mT1xV0kLw5Hn2RcYb7JdFgSaE9uXoIiKtUeMhA',
+      url: 'https://dayhoc.app/i/#t=q3Zp8mT1xV0kLw5Hn2RcYb7JdFgSaE9uXoIiKtUeMhA',
     },
   });
 export type InviteCreated = z.infer<typeof inviteCreatedSchema>;

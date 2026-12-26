@@ -103,7 +103,7 @@ Việc Owner phải làm, theo thứ tự:
 
 CD: `git tag v0.1.0 && git push origin v0.1.0` → `image` build + đẩy GHCR với tag `v0.1.0` (kèm `sha-<40 hex>`) → `deploy-staging` (workflow_run, chỉ tag `v*`; hoặc chạy tay với input `tag`) → cùng giao thức forced command như dev. Script trên VM chỉ nhận `v<semver>` (`v1.2.3`, `v1.2.3-rc.1`) hoặc `sha-<40 hex>` để quay lại bản cũ; tag khác bị từ chối. Mỗi lần một deploy (`concurrency: deploy-staging`). Workflow không kiểm tag nằm trên `main`: dùng Required reviewers và deployment tag policy của Environment để chặn.
 
-Link mời (`INVITE_BASE_URL`) theo môi trường: staging `https://app-staging.dayhoc.app/i`, dev `https://app-dev.dayhoc.app/i`. Link mời ở môi trường không phải production không mở app bằng universal link/App Link, vì AASA và `assetlinks.json` chỉ khai cho `dayhoc.app`; người thử mở trong trình duyệt rồi nhập mã.
+Link mời (`INVITE_BASE_URL`) theo môi trường: staging `https://app-staging.dayhoc.app/i/`, dev `https://app-dev.dayhoc.app/i/` (thiếu `/` cuối thì api tự thêm). Link mời ở môi trường không phải production không mở app bằng universal link/App Link, vì AASA và `assetlinks.json` chỉ khai cho `dayhoc.app`; người thử mở trong trình duyệt rồi nhập mã.
 
 ## R25: thử hạn mức tạo máy
 
