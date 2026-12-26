@@ -29,6 +29,10 @@ export const receivablesQuerySchema = pageQuerySchema.extend({
     description:
       'Chỉ học viên thuộc nhóm tuổi nợ này. Riêng `summary` không lọc theo tham số này (nó là trục chia nhóm) để thanh nhóm vẫn đủ ba số; `summary` tính theo đúng `classId` và `q` đang áp',
   }),
+  overdue: z.literal('true').optional().meta({
+    description:
+      '`true` = chỉ học viên có `overdueDays` > 0, thuộc mọi nhóm tuổi nợ, gồm cả hóa đơn đang chờ xác nhận chuyển khoản. Kết hợp được với `agingBucket`, `classId`, `q`; bỏ trống = không lọc; giá trị khác → 422. Riêng `summary` không lọc theo tham số này',
+  }),
   q: z.string().trim().min(2).max(100).optional().meta({
     description:
       'Tìm theo họ tên học viên, không phân biệt dấu (như `GET /students?q=`)',
@@ -79,6 +83,15 @@ export const receivablesSchema = paginatedSchema(receivableRowSchema)
       buckets: z.array(agingSummarySchema).meta({
         description: 'Luôn đủ ba nhóm theo thứ tự `0-30`, `31-60`, `over-60`',
       }),
+      overdue: z
+        .object({
+          studentCount: z.int().min(0),
+          totalAmount: vndSchema('Tổng nợ ròng của các học viên quá hạn'),
+        })
+        .meta({
+          description:
+            'Học viên có `overdueDays` > 0 (cùng luật với `overdue=true`), theo `classId` và `q` đang áp, không theo `agingBucket` hay `overdue`',
+        }),
     }),
   })
   .meta({
@@ -108,6 +121,7 @@ export const receivablesSchema = paginatedSchema(receivableRowSchema)
           { agingBucket: '31-60', studentCount: 0, totalAmount: 0 },
           { agingBucket: 'over-60', studentCount: 0, totalAmount: 0 },
         ],
+        overdue: { studentCount: 1, totalAmount: 700000 },
       },
     },
   });

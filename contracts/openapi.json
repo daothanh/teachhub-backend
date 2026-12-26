@@ -5731,7 +5731,7 @@
     },
     "/v1/receivables": {
       "get": {
-        "description": "Mỗi dòng một học viên còn nợ: tên, lớp, số nợ, nhóm tuổi nợ 0–30 / 31–60 / > 60 ngày tính từ hạn thanh toán của hóa đơn cũ nhất còn nợ (US-8.3 AC1). Mặc định sắp theo số nợ giảm dần, `summary` có tổng theo từng nhóm (AC2). Lọc: `agingBucket` (`0-30`, `31-60`, `over-60`), `classId`, `q` (tên học viên, không dấu); `summary` tính theo `classId` và `q` đang áp, không theo `agingBucket`; sắp: `sortField` (`amount`, `overdueDays`, `studentName`), `sortOrder`; phân trang offset `page`, `pageSize`. Giá trị ngoài danh sách → 422 `VALIDATION_FAILED`. Số tiền là số nguyên đồng. Mở một dòng bằng `GET /receivables/{studentId}`.",
+        "description": "Mỗi dòng một học viên còn nợ: tên, lớp, số nợ, nhóm tuổi nợ 0–30 / 31–60 / > 60 ngày tính từ hạn thanh toán của hóa đơn cũ nhất còn nợ (US-8.3 AC1). Mặc định sắp theo số nợ giảm dần, `summary` có tổng theo từng nhóm (AC2). Lọc: `agingBucket` (`0-30`, `31-60`, `over-60`), `classId`, `q` (tên học viên, không dấu), `overdue=true` (chỉ học viên quá hạn); `summary` tính theo `classId` và `q` đang áp, không theo `agingBucket` và `overdue`; sắp: `sortField` (`amount`, `overdueDays`, `studentName` theo bảng chữ cái tiếng Việt), `sortOrder`; phân trang offset `page`, `pageSize`. Giá trị ngoài danh sách → 422 `VALIDATION_FAILED`. Số tiền là số nguyên đồng. Mở một dòng bằng `GET /receivables/{studentId}`.",
         "operationId": "receivables_list",
         "parameters": [
           {
@@ -5767,6 +5767,19 @@
                 {
                   "$ref": "#/components/schemas/AgingBucket"
                 }
+              ]
+            }
+          },
+          {
+            "name": "overdue",
+            "required": false,
+            "in": "query",
+            "description": "`true` = chỉ học viên có `overdueDays` > 0, thuộc mọi nhóm tuổi nợ, gồm cả hóa đơn đang chờ xác nhận chuyển khoản. Kết hợp được với `agingBucket`, `classId`, `q`; bỏ trống = không lọc; giá trị khác → 422. Riêng `summary` không lọc theo tham số này",
+            "schema": {
+              "description": "`true` = chỉ học viên có `overdueDays` > 0, thuộc mọi nhóm tuổi nợ, gồm cả hóa đơn đang chờ xác nhận chuyển khoản. Kết hợp được với `agingBucket`, `classId`, `q`; bỏ trống = không lọc; giá trị khác → 422. Riêng `summary` không lọc theo tham số này",
+              "type": "string",
+              "enum": [
+                "true"
               ]
             }
           },
@@ -16877,11 +16890,34 @@
                   "$ref": "#/components/schemas/AgingSummary"
                 },
                 "description": "Luôn đủ ba nhóm theo thứ tự `0-30`, `31-60`, `over-60`"
+              },
+              "overdue": {
+                "type": "object",
+                "properties": {
+                  "studentCount": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 9007199254740991
+                  },
+                  "totalAmount": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 100000000000,
+                    "description": "Tổng nợ ròng của các học viên quá hạn"
+                  }
+                },
+                "required": [
+                  "studentCount",
+                  "totalAmount"
+                ],
+                "additionalProperties": false,
+                "description": "Học viên có `overdueDays` > 0 (cùng luật với `overdue=true`), theo `classId` và `q` đang áp, không theo `agingBucket` hay `overdue`"
               }
             },
             "required": [
               "totalAmount",
-              "buckets"
+              "buckets",
+              "overdue"
             ],
             "additionalProperties": false
           }
@@ -16931,7 +16967,11 @@
                 "studentCount": 0,
                 "totalAmount": 0
               }
-            ]
+            ],
+            "overdue": {
+              "studentCount": 1,
+              "totalAmount": 700000
+            }
           }
         }
       },

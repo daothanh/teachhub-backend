@@ -2,6 +2,13 @@
 
 `contracts/openapi.json` sinh từ schema zod bằng `pnpm openapi:gen`; file này ghi endpoint thêm mới theo sprint. Chỉ thêm, không đổi endpoint cũ (CI chặn bằng `oasdiff`).
 
+## Lọc quá hạn ở danh sách công nợ (T11, US-8.3; chỉ thêm, không có thay đổi phá vỡ)
+
+- `GET /receivables` nhận thêm `overdue=true` (tùy chọn; giá trị khác → 422): chỉ học viên có `overdueDays` > 0, kết hợp được với `agingBucket`, `classId`, `q`; `total` đếm sau khi lọc.
+- `summary` thêm `overdue` `{ studentCount, totalAmount }`: theo `classId` và `q`, không theo `agingBucket` hay `overdue`. Dùng chung cho dòng "Học sinh quá hạn" ở Hôm nay và chip Quá hạn.
+- `sortField=studentName` sắp theo bảng chữ cái tiếng Việt (Đ sau D, không phân biệt hoa thường); trước đây chữ có dấu có thể đứng sau Z.
+- Server bản cũ bỏ qua `overdue` và trả đủ danh sách, `summary` không có `overdue`: deploy backend trước app; client coi `summary.overdue` là có thể thiếu. Không migration.
+
 ## Link mời mở được trang web: `/i/#t=` (Đợt 1; không đổi schema)
 
 - `InviteCreated.url` đổi từ `https://dayhoc.app/i#t=<token>` thành `https://dayhoc.app/i/#t=<token>`: `/i` trả 404, còn trang landing và AASA khớp `/i/`. Client dán link phải nhận cả hai dạng vì link cũ còn hạn tới 7 ngày.

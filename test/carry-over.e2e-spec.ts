@@ -1399,6 +1399,113 @@ describe('carry-over: chuyển kỳ lúc phát hành, sổ học viên, công n�
     expect(all.summary.totalAmount).toBe(await expectedOutstanding());
   });
 
+  describe('lọc quá hạn và sắp theo tên tiếng Việt', () => {
+    let G: Who;
+    const cls = randomUUID();
+    /** Theo thứ tự A → Z đúng; [tên, số ngày quá hạn (≤ 0 = chưa quá hạn), số nợ]. */
+    const debts = [
+      ['An Bình', 1, 10_000],
+      ['Ánh Dương', 0, 20_000], // đến hạn hôm nay
+      ['Ăn Khoa', 45, 40_000],
+      ['Ân Hà', -5, 80_000],
+      ['Dung Vũ', 90, 160_000],
+      ['đỗ An', 30, 320_000],
+      ['Đỗ Bình', -10, 640_000],
+      ['Ông Tư', 31, 1_280_000],
+      ['Vũ An', 61, 2_560_000],
+    ] as const;
+    const names = (r: Receivables) => r.items.map((i) => i.studentName);
+    const rec = (qs = '') => get<Receivables>(G, `/receivables${qs}`);
+
+    beforeAll(async () => {
+      const s = await seedTenant(t.worker);
+      G = { ...s, token: await t.tokenFor(s.userId) };
+      await addClass(G, cls, 'Toán 9G', 'monthly', 100_000);
+      // Chèn ngược để thứ tự đúng không đến từ thứ tự chèn.
+      for (const [i, [name, dueAgo, amount]] of [
+        ...debts.entries(),
+      ].reverse()) {
+        const sid = randomUUID();
+        await addStudent(G, sid, name);
+        await mkOldInvoice(
+          sid,
+          `2025-0${i + 1}-01`,
+          shift(dueAgo),
+          amount,
+          G.tenantId,
+        );
+        if (name === 'Vũ An' || name === 'Ân Hà')
+          await q(
+            `insert into enrollments (id, tenant_id, class_id, student_id, joined_on) values ($1, $2, $3, $4, '2026-11-01')`,
+            [randomUUID(), G.tenantId, cls, sid],
+          );
+      }
+      // Đang chờ xác nhận chuyển khoản vẫn tính là quá hạn (L6).
+      await q(
+        `update invoices i set status = 'pending_confirmation' from students s where s.id = i.student_id and i.tenant_id = $1 and s.full_name = 'Ông Tư'`,
+        [G.tenantId],
+      );
+    });
+
+    it('sắp theo tên A → Z tiếng Việt (có dấu, Đ sau D, không phân biệt hoa thường), đúng qua các trang và khi đảo chiều', async () => {
+      const expected = debts.map((d) => d[0]);
+      const url = '?sortField=studentName&sortOrder=';
+      expect(names(await rec(`${url}asc`))).toEqual(expected);
+      expect(names(await rec(`${url}desc`))).toEqual([...expected].reverse());
+      const paged: string[] = [];
+      for (const page of [1, 2, 3])
+        paged.push(...names(await rec(`${url}asc&pageSize=4&page=${page}`)));
+      expect(paged).toEqual(expected);
+    });
+
+    it('overdue=true: chỉ dòng overdueDays > 0, `total` đếm sau lọc dù nhiều trang, bằng summary.overdue; summary không đổi theo chip', async () => {
+      const all = await rec();
+      const late = debts.filter((d) => d[1] > 0);
+      expect(all.total).toBe(debts.length);
+      expect(all.summary.overdue).toEqual({
+        studentCount: late.length,
+        totalAmount: late.reduce((n, d) => n + d[2], 0),
+      });
+      const seen: Receivables['items'] = [];
+      for (const page of [1, 2, 3]) {
+        const r = await rec(`?overdue=true&pageSize=4&page=${page}`);
+        expect(r.total).toBe(late.length);
+        expect(r.summary).toEqual(all.summary);
+        seen.push(...r.items);
+      }
+      expect(seen.map((i) => [i.studentName, i.overdueDays])).toEqual(
+        [...late].sort((a, b) => b[2] - a[2]).map((d) => [d[0], d[1]]),
+      );
+      expect((await rec('?agingBucket=31-60')).summary).toEqual(all.summary);
+    });
+
+    it('overdue=true kết hợp agingBucket, classId, q; giá trị khác `true` → 422', async () => {
+      const url = '?overdue=true&sortField=studentName&sortOrder=asc';
+      const near = await rec(`${url}&agingBucket=0-30`);
+      expect(names(near)).toEqual(['An Bình', 'đỗ An']);
+      expect(near.total).toBe(2);
+      const inClass = await rec(`${url}&classId=${cls}`);
+      expect(names(inClass)).toEqual(['Vũ An']);
+      expect(inClass.total).toBe(1);
+      expect(inClass.summary).toMatchObject({
+        totalAmount: 2_640_000,
+        overdue: { studentCount: 1, totalAmount: 2_560_000 },
+      });
+      const byName = await rec(`${url}&q=binh`);
+      expect(names(byName)).toEqual(['An Bình']);
+      expect(byName.total).toBe(1);
+      expect(byName.summary.overdue).toEqual({
+        studentCount: 1,
+        totalAmount: 10_000,
+      });
+      for (const bad of ['false', '1', 'TRUE', ''])
+        expect(
+          (await call(G, 'GET', `/receivables?overdue=${bad}`)).statusCode,
+          bad,
+        ).toBe(422);
+    });
+  });
+
   it('GET /receivables/{studentId} và /students/{id}/ledger: lịch sử, số dư, bút toán, phân trang', async () => {
     const h = await get<StudentReceivableHistory>(A, `/receivables/${id.s1}`);
     expect(h).toMatchObject({
@@ -1625,6 +1732,10 @@ describe('carry-over: chuyển kỳ lúc phát hành, sổ học viên, công n�
               studentCount: b === agingBucket ? 1 : 0,
               totalAmount: b === agingBucket ? amount : 0,
             })),
+            overdue: {
+              studentCount: dueAgo > 0 ? 1 : 0,
+              totalAmount: dueAgo > 0 ? amount : 0,
+            },
           });
         },
       };

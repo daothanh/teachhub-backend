@@ -129,8 +129,17 @@ export class ReceivablesService {
          where true ${sql.join(filters, sql` `)}
       )`;
     const summaryRows = (
-      await tx.execute<{ bucket: string; n: number; total: string }>(
-        sql`${base} select bucket, count(*)::int as n, sum(amount)::text as total from base group by bucket`,
+      await tx.execute<{
+        bucket: string;
+        n: number;
+        total: string;
+        late_n: number;
+        late_total: string;
+      }>(
+        sql`${base} select bucket, count(*)::int as n, sum(amount)::text as total,
+              (count(*) filter (where overdue > 0))::int as late_n,
+              coalesce(sum(amount) filter (where overdue > 0), 0)::text as late_total
+            from base group by bucket`,
       )
     ).rows;
     const buckets = BUCKETS.map((b) => {
@@ -142,13 +151,12 @@ export class ReceivablesService {
       };
     });
 
-    const bucketWhere = q.agingBucket
-      ? sql`where bucket = ${q.agingBucket}`
-      : sql``;
+    const where = sql`where true ${q.agingBucket ? sql`and bucket = ${q.agingBucket}` : sql``}
+      ${q.overdue ? sql`and overdue > 0` : sql``}`;
     const dir = q.sortOrder === 'asc' ? sql`asc` : sql`desc`;
     const order =
       q.sortField === 'studentName'
-        ? sql`lower(full_name) ${dir}`
+        ? sql`full_name collate "vi-x-icu" ${dir}`
         : q.sortField === 'overdueDays'
           ? sql`overdue ${dir}`
           : sql`amount ${dir}`;
@@ -163,13 +171,13 @@ export class ReceivablesService {
         overdue: number;
         bucket: Receivables['items'][number]['agingBucket'];
       }>(
-        sql`${base} select * from base ${bucketWhere} order by ${order}, student_id limit ${limit} offset ${offset}`,
+        sql`${base} select * from base ${where} order by ${order}, student_id limit ${limit} offset ${offset}`,
       )
     ).rows;
-    // Tổng số dòng = Σ studentCount của nhóm được lọc (summary đã đếm theo cùng classId/q).
-    const total = buckets
-      .filter((b) => !q.agingBucket || b.agingBucket === q.agingBucket)
-      .reduce((n, b) => n + b.studentCount, 0);
+    // Tổng số dòng = Σ số học viên của nhóm được lọc (summary đã đếm theo cùng classId/q).
+    const total = summaryRows
+      .filter((r) => !q.agingBucket || r.bucket === q.agingBucket)
+      .reduce((n, r) => n + (q.overdue ? r.late_n : r.n), 0);
 
     const classNames = new Map<string, string[]>();
     if (page.length) {
@@ -218,6 +226,13 @@ export class ReceivablesService {
       summary: {
         totalAmount: buckets.reduce((n, b) => n + b.totalAmount, 0),
         buckets,
+        overdue: {
+          studentCount: summaryRows.reduce((n, r) => n + r.late_n, 0),
+          totalAmount: summaryRows.reduce(
+            (n, r) => n + Number(r.late_total),
+            0,
+          ),
+        },
       },
     };
   }
