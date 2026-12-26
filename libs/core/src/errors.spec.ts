@@ -171,6 +171,28 @@ describe('validateEnv', () => {
     expect(env.S3_FORCE_PATH_STYLE).toBe(true);
   });
 
+  it('INVITE_BASE_URL luôn kết thúc bằng một dấu /: thiếu, giá trị cũ không có /, giá trị mới', () => {
+    const base = (v?: string) =>
+      validateEnv({
+        DATABASE_URL: 'postgres://a@b/c',
+        REDIS_URL: 'redis://x',
+        NODE_ENV: 'local',
+        S3_REGION: 'us-east-1',
+        S3_ACCESS_KEY_ID: 'k',
+        S3_SECRET_ACCESS_KEY: 's',
+        S3_BUCKET_PRIVATE: 'b',
+        INVITE_BASE_URL: v,
+      }).INVITE_BASE_URL;
+    expect(base()).toBe('https://dayhoc.app/i/');
+    expect(base('https://app-dev.example.com/i')).toBe(
+      'https://app-dev.example.com/i/',
+    );
+    expect(base('https://app-dev.example.com/i/')).toBe(
+      'https://app-dev.example.com/i/',
+    );
+    expect(() => base('dayhoc')).toThrow(/INVITE_BASE_URL/);
+  });
+
   describe('timeout CSDL', () => {
     const base = {
       DATABASE_URL: 'postgres://a@b/c',

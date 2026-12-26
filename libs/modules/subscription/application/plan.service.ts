@@ -12,6 +12,7 @@ import {
   tenantFeatureOverrides,
   type Tx,
 } from '@teachhub/db';
+import { withBankName } from '@teachhub/modules/billing';
 import {
   daysLeft,
   effectiveStatus,
@@ -38,7 +39,7 @@ export function toOrder(r: OrderRow): SubscriptionBankTransferOrder {
     planCode: r.planCode as 'pro',
     amount: r.amount,
     transferNote: r.transferNote,
-    payee: r.payee as SubscriptionBankTransferOrder['payee'],
+    payee: withBankName(r.payee as SubscriptionBankTransferOrder['payee']),
     qrPayload: r.qrPayload,
     status: r.status as 'pending' | 'confirmed',
     createdAt: r.createdAt.toISOString(),

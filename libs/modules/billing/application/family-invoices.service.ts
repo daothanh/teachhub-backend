@@ -4,6 +4,7 @@ import { AppException } from '@teachhub/core';
 import { type Tx, TxService } from '@teachhub/db';
 import { ConsentsService } from '@teachhub/modules/identity';
 import { formatInZone } from '@teachhub/modules/schedule';
+import { withBankName } from '../domain/banks.js';
 import { remainingOf } from '../domain/payment.js';
 import {
   decodeInvoiceCursor,
@@ -23,12 +24,13 @@ const uuidList = (ids: string[]) =>
   );
 
 // Allowlist tường minh: trường thêm vào snapshot sau này không tự lộ cho phụ huynh.
-const pickPayout = (p: NonNullable<FamilyInvoice['payout']>) => ({
-  bankBin: p.bankBin,
-  bankName: p.bankName,
-  accountNo: p.accountNo,
-  accountName: p.accountName,
-});
+const pickPayout = (p: NonNullable<FamilyInvoice['payout']>) =>
+  withBankName({
+    bankBin: p.bankBin,
+    bankName: p.bankName,
+    accountNo: p.accountNo,
+    accountName: p.accountName,
+  });
 
 type Child = { name: string; teacher: string };
 type Row = {

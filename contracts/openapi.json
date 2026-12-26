@@ -2002,7 +2002,7 @@
                   "bankBin": {
                     "type": "string",
                     "pattern": "^\\d{6}$",
-                    "description": "Mã BIN NAPAS 6 chữ số của ngân hàng (vd. Vietcombank `970436`). Server chỉ kiểm định dạng, không có danh mục ngân hàng: app/web giữ bảng BIN để chọn ngân hàng",
+                    "description": "Mã BIN NAPAS 6 chữ số của ngân hàng (vd. Vietcombank `970436`). Chọn từ danh mục `GET /banks`; server chỉ kiểm định dạng, BIN ngoài danh mục vẫn nhận",
                     "example": "970436"
                   },
                   "accountNo": {
@@ -4092,6 +4092,29 @@
         "summary": "Sửa học viên (US-1.4)",
         "tags": [
           "students"
+        ]
+      }
+    },
+    "/v1/banks": {
+      "get": {
+        "description": "Công khai, không phân trang. Giáo viên dùng để chọn ngân hàng, phụ huynh để tra tên từ `bankBin`. `bankName` của hóa đơn là `shortName` ở đây. Thứ tự do server quyết định.",
+        "operationId": "banks_list",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BankList"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Danh mục ngân hàng (BIN NAPAS) để chọn tài khoản nhận tiền",
+        "tags": [
+          "banks"
         ]
       }
     },
@@ -12428,7 +12451,7 @@
           "bankBin": {
             "type": "string",
             "pattern": "^\\d{6}$",
-            "description": "Mã BIN NAPAS 6 chữ số của ngân hàng (vd. Vietcombank `970436`). Server chỉ kiểm định dạng, không có danh mục ngân hàng: app/web giữ bảng BIN để chọn ngân hàng",
+            "description": "Mã BIN NAPAS 6 chữ số của ngân hàng (vd. Vietcombank `970436`). Chọn từ danh mục `GET /banks`; server chỉ kiểm định dạng, BIN ngoài danh mục vẫn nhận",
             "example": "970436"
           },
           "accountNo": {
@@ -14890,6 +14913,54 @@
         ],
         "additionalProperties": false
       },
+      "BankList": {
+        "type": "object",
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "bin": {
+                  "type": "string",
+                  "pattern": "^\\d{6}$"
+                },
+                "shortName": {
+                  "type": "string"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "transferSupported": {
+                  "type": "boolean",
+                  "description": "Ngân hàng có hỗ trợ chuyển khoản theo VietQR. Màn chọn tài khoản nhận tiền chỉ hiện mục `true`; mục `false` chỉ để tra tên từ BIN"
+                }
+              },
+              "required": [
+                "bin",
+                "shortName",
+                "name",
+                "transferSupported"
+              ],
+              "additionalProperties": false
+            }
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "additionalProperties": false,
+        "example": {
+          "items": [
+            {
+              "bin": "970436",
+              "shortName": "Vietcombank",
+              "name": "Ngân hàng TMCP Ngoại Thương Việt Nam",
+              "transferSupported": true
+            }
+          ]
+        }
+      },
       "BillingPeriodPage": {
         "type": "object",
         "properties": {
@@ -15636,7 +15707,7 @@
             "pattern": "^\\d{6}$"
           },
           "bankName": {
-            "description": "Tên ngân hàng tra từ bảng BIN NAPAS của server lúc phát hành; null nếu BIN không có trong bảng (client hiện BIN)",
+            "description": "Tên ngắn của ngân hàng theo danh mục `GET /banks`; hóa đơn phát hành trước khi có danh mục cũng được điền lúc đọc. Null nếu BIN không có trong danh mục (client hiện BIN)",
             "type": [
               "string",
               "null"
@@ -20275,7 +20346,7 @@
             "type": "string",
             "maxLength": 300,
             "format": "uri",
-            "description": "Link chia sẻ `https://dayhoc.app/i#t=<token>`: token nằm ở fragment nên không vào log máy chủ, CDN hay header Referer; client sinh mã QR từ chính chuỗi này. Trang landing phải đặt `Referrer-Policy: no-referrer` và `Cache-Control: no-store`, đọc fragment rồi gọi `POST /invites/preview` bằng body"
+            "description": "Link chia sẻ `https://dayhoc.app/i/#t=<token>`: token nằm ở fragment nên không vào log máy chủ, CDN hay header Referer; client sinh mã QR từ chính chuỗi này. Trang landing phải đặt `Referrer-Policy: no-referrer` và `Cache-Control: no-store`, đọc fragment rồi gọi `POST /invites/preview` bằng body"
           }
         },
         "required": [
@@ -20303,7 +20374,7 @@
           "token": "q3Zp8mT1xV0kLw5Hn2RcYb7JdFgSaE9uXoIiKtUeMhA",
           "shortCode": "7K3QZ9XM",
           "shortCodeExpiresAt": "2026-12-16T09:00:00+07:00",
-          "url": "https://dayhoc.app/i#t=q3Zp8mT1xV0kLw5Hn2RcYb7JdFgSaE9uXoIiKtUeMhA"
+          "url": "https://dayhoc.app/i/#t=q3Zp8mT1xV0kLw5Hn2RcYb7JdFgSaE9uXoIiKtUeMhA"
         }
       },
       "InviteStatus": {

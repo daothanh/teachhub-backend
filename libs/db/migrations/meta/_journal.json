@@ -330,6 +330,13 @@
       "when": 1798197456195,
       "tag": "0046_manual_reminders_rls",
       "breakpoints": true
+    },
+    {
+      "idx": 47,
+      "version": "7",
+      "when": 1798299070875,
+      "tag": "0047_revoke_invites_deleted_tenant",
+      "breakpoints": true
     }
   ]
 }

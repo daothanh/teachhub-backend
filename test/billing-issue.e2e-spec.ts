@@ -118,7 +118,7 @@ describe('billing: phát hành và hủy hóa đơn', () => {
       expect(row.issued_at).not.toBeNull();
       expect(row.payout).toEqual({
         bankBin: '970436',
-        bankName: null,
+        bankName: 'Vietcombank',
         accountNo: '0011223344',
         accountName: 'GV',
       });
@@ -179,6 +179,24 @@ describe('billing: phát hành và hủy hóa đơn', () => {
     });
     expect(adj.statusCode).toBe(409);
     expect(adj.json().code).toBe('INVOICE_IMMUTABLE');
+  });
+
+  it('BIN ngoài danh mục: vẫn phát hành, bankName null', async () => {
+    const s = await seedTenant(t.worker);
+    const D: Who = { ...s, token: await t.tokenFor(s.userId) };
+    await q(
+      `insert into payout_accounts (id, tenant_id, bank_bin, account_no, account_name, is_primary) values ($1, $2, '000000', '0011223344', 'GV', true)`,
+      [randomUUID(), D.tenantId],
+    );
+    const { periodId, invoiceIds } = await mkPeriod(D, [100_000]);
+    const res = await call(D, `/billing-periods/${periodId}/issue`, {
+      invoiceIds: null,
+    });
+    expect([res.statusCode, res.json().issuedCount]).toEqual([200, 1]);
+    expect((await invoice(invoiceIds[0]!)).payout).toMatchObject({
+      bankBin: '000000',
+      bankName: null,
+    });
   });
 
   it('AC-5: cùng Idempotency-Key trả lại kết quả cũ; khóa mới khi hết nháp → issuedCount 0, không thêm outbox', async () => {

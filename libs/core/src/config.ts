@@ -124,8 +124,14 @@ export const envSchema = z
       .min(1)
       .max(40)
       .default('2026-12-01'),
-    /** Gốc link mời; token nằm ở fragment `#t=` nên không vào log máy chủ. */
-    INVITE_BASE_URL: z.url().default('https://dayhoc.app/i'),
+    /**
+     * Gốc link mời; token nằm ở fragment `#t=` nên không vào log máy chủ. Trang và AASA chỉ khớp `/i/` (`/i` trả 404),
+     * nên giá trị cũ không có `/` cuối được thêm vào.
+     */
+    INVITE_BASE_URL: z
+      .url()
+      .default('https://dayhoc.app/i/')
+      .transform((v) => (v.endsWith('/') ? v : `${v}/`)),
     /** Khóa HMAC băm IP của consents. Bắt buộc ngoài local/test; local/test dùng khóa tạm cố định. */
     CONSENT_IP_HMAC_KEY: z.string().min(16).optional(),
     /** Khóa HMAC băm mã mời ngắn (không gian 2^40: băm trơn dò được nếu lộ bảng). Bắt buộc ngoài local/test. */

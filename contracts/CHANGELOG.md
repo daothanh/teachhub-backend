@@ -2,6 +2,22 @@
 
 `contracts/openapi.json` sinh từ schema zod bằng `pnpm openapi:gen`; file này ghi endpoint thêm mới theo sprint. Chỉ thêm, không đổi endpoint cũ (CI chặn bằng `oasdiff`).
 
+## Link mời mở được trang web: `/i/#t=` (Đợt 1; không đổi schema)
+
+- `InviteCreated.url` đổi từ `https://dayhoc.app/i#t=<token>` thành `https://dayhoc.app/i/#t=<token>`: `/i` trả 404, còn trang landing và AASA khớp `/i/`. Client dán link phải nhận cả hai dạng vì link cũ còn hạn tới 7 ngày.
+- `INVITE_BASE_URL` không có `/` cuối vẫn dùng được, api tự thêm. Không migration.
+
+## Danh mục ngân hàng và tên ngân hàng trên hóa đơn (Đợt 1; chỉ thêm, không có thay đổi phá vỡ)
+
+- `GET /banks` (công khai) → `{ items: [{ bin, shortName, name, transferSupported }] }`, 77 dòng (49 dòng `transferSupported = true`, theo cờ của nguồn; client chỉ cho chọn các dòng này, dòng còn lại để tra tên), chép từ `https://api.vietqr.io/v2/banks` ngày 26/12/2026 vào hằng số `libs/modules/billing/domain/banks.ts`.
+- `payout.bankName` của hóa đơn (giáo viên và phụ huynh) là `shortName` theo BIN: lưu lúc phát hành, hóa đơn cũ đang lưu null thì điền lúc đọc. `payee.bankName` của đơn chuyển khoản gói Pro cũng vậy khi chưa cấu hình `PAYEE_BANK_NAME`. BIN ngoài danh mục: vẫn null, không chặn phát hành; client hiện BIN.
+- `POST`/`PATCH /payout-accounts`: luật kiểm `bankBin` không đổi (6 chữ số, không bắt buộc nằm trong danh mục). Không migration.
+
+## Xóa tài khoản thu hồi lời mời đang chờ (Đợt 1; không đổi schema)
+
+- `DELETE /me` của nhân sự duy nhất trong không gian thu hồi mọi lời mời phụ huynh đang chờ của không gian đó. `POST /invites/preview`, `/invites/accept`, `/invites/redeem-code` trả 410 `INVITE_INVALID` cho mọi lời mời của không gian đã xóa, kể cả không gian xóa trước bản này (trước đây link còn hạn vẫn liên kết được).
+- Migration `0047_revoke_invites_deleted_tenant` (viết tay): thay thân ba hàm `delete_account`, `preview_invite`, `redeem_invite`; không đổi chữ ký, quyền hay bảng.
+
 ## Sửa tuổi nợ sai ở danh sách công nợ (T11, US-8.3; không đổi schema)
 
 - `GET /receivables`: `oldestDueDate`, `overdueDays`, `agingBucket` và `summary.buckets` không còn lấy hạn của khoản nợ đã trả hoặc đã chuyển kỳ. Trước đây học viên từng chuyển nợ hoặc trả thừa bị báo quá hạn oan dù chỉ còn hóa đơn chưa tới hạn. Số dư sổ ≤ 0: chỉ tính theo hóa đơn còn nợ; số dư sổ > 0: thêm hạn (của kỳ) các khoản ghi nợ còn lại từ lần phát hành cuối, sau khi bù trừ trả thừa với hủy trả thừa trên cùng hóa đơn rồi trả khoản cũ trước. Nợ chuyển từ hóa đơn chưa trả vẫn giữ hạn gốc; hóa đơn phát hành khi trả thừa đã bù hết nợ cũ (dòng `carry_over` ≤ 0 hoặc không có) tính theo hạn của kỳ mình, kể cả hóa đơn đã phát hành trước bản này; trả thừa chỉ bù hết một phần nợ cũ thì hóa đơn mới mang hạn của khoản cũ nhất còn nợ. Giới hạn: hóa đơn phát hành trước bản này mà có dòng nợ kỳ trước (`carry_over` > 0) thì giữ hạn đã lưu; hạn thừa đã chuyển tiếp vào đó không suy lại được. Số nợ và số học viên không đổi; một số học viên có thể chuyển nhóm tuổi nợ.
@@ -485,7 +501,6 @@ Gia cố webhook sau review bảo mật (migration `0030_subscription_webhook_ha
 - `external_ref` lưu `product_id` (kèm `#original_transaction_id` nếu có) khi kích hoạt; `EXPIRATION` chỉ hạ gói khi `product_id` và `original_transaction_id` (nếu có trong sự kiện) khớp kỳ đang lưu.
 - Thời gian: `event_timestamp_ms` bắt buộc cho sự kiện kích hoạt và `EXPIRATION` (thiếu → `ignored`), mốc quá 1 giờ trong tương lai → `ignored` (tránh đầu độc thứ tự), hạn > 400 ngày → `ignored`. `expiration_at_ms`/`event_timestamp_ms` ngoài [0, 01/01/2100] → 422 `VALIDATION_FAILED` kiểm trong service, không đặt `minimum`/`maximum` vào schema vì oasdiff coi là breaking (`request-property-max-decreased`).
 - Log cảnh báo không PII cho mọi lý do bỏ qua bất thường, gồm tenant lạ (`unknown_tenant`).
-
 
 Hoàn thiện vòng đời gói (Sprint 7, phần còn lại sau #194; không đổi `openapi.json`, `oasdiff breaking` sạch; không migration cho phần job và guard). Quyết định:
 

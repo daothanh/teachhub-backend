@@ -301,6 +301,9 @@ export const ENDPOINT_COVERAGE: Record<string, CrossCoverage> = {
     file: 'class-fees.e2e-spec.ts',
     test: 'cô lập tenant: B không sửa học phí lớp của A (404, không đổi) và không đặt mức riêng cho ghi danh của A',
   },
+  'GET /v1/banks': {
+    notApplicable: 'công khai, danh mục ngân hàng chung, không có dữ liệu user',
+  },
   'GET /v1/payout-accounts': {
     file: 'payout-accounts.e2e-spec.ts',
     test: 'cô lập tenant: B không đọc, sửa, xóa tài khoản của A (404, dữ liệu A không đổi)',

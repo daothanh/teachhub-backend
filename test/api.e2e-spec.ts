@@ -45,6 +45,18 @@ describe('api (e2e)', () => {
     ]);
   });
 
+  it('GET /v1/banks công khai, trả danh mục kèm transferSupported', async () => {
+    const res = await app.inject({ method: 'GET', url: '/v1/banks' });
+    expect(res.statusCode).toBe(200);
+    expect(res.json().items).toHaveLength(77);
+    expect(res.json().items).toContainEqual({
+      bin: '970436',
+      shortName: 'Vietcombank',
+      name: 'Ngân hàng TMCP Ngoại Thương Việt Nam',
+      transferSupported: true,
+    });
+  });
+
   it('S1-BE-03: route mặc định cần access token; JWKS công khai', async () => {
     const jwks = await app.inject({
       method: 'GET',

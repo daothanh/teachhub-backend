@@ -191,7 +191,7 @@ export const payoutSnapshotSchema = z
     bankBin: z.string().regex(/^\d{6}$/),
     bankName: z.string().nullable().meta({
       description:
-        'Tên ngân hàng tra từ bảng BIN NAPAS của server lúc phát hành; null nếu BIN không có trong bảng (client hiện BIN)',
+        'Tên ngắn của ngân hàng theo danh mục `GET /banks`; hóa đơn phát hành trước khi có danh mục cũng được điền lúc đọc. Null nếu BIN không có trong danh mục (client hiện BIN)',
     }),
     accountNo: z.string(),
     accountName: z.string(),
