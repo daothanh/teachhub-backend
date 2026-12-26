@@ -86,6 +86,7 @@ describe('family: hóa đơn của con', () => {
       total?: number;
       issuedAt?: string;
       bankName?: null;
+      sessionDate?: string;
     } = {},
   ) => {
     seq++;
@@ -107,6 +108,12 @@ describe('family: hóa đơn của con', () => {
               ($4, $2, $3, 2, 'manual_adjustment', 'Giảm theo thỏa thuận', -300000, null, 'LÝ DO NỘI BỘ')`,
       [randomUUID(), c.who.tenantId, id, randomUUID()],
     );
+    if (o.sessionDate)
+      await q(
+        `insert into invoice_lines (id, tenant_id, invoice_id, position, kind, description, amount, class_name, session_date)
+         values ($1, $2, $3, 3, 'session', 'Buổi ' || $4::text, 100000, 'Toán 9A', $4::date)`,
+        [randomUUID(), c.who.tenantId, id, o.sessionDate],
+      );
     if (status !== 'draft') {
       const code = `TH-${String(100000 + seq)}`;
       await q(
@@ -168,6 +175,7 @@ describe('family: hóa đơn của con', () => {
     const newest = await invoice(a, {
       issuedAt: '2031-03-02T02:00:00Z',
       total: 777_000,
+      sessionDate: '2030-12-19',
     });
     const draft = await invoice(a, { status: 'draft' });
 
@@ -208,17 +216,31 @@ describe('family: hóa đơn của con', () => {
     expect(d.lines).toEqual([
       {
         kind: 'monthly',
+        sessionDate: null,
         className: 'Toán 9A',
         description: 'Học phí tháng',
         amount: 1_500_000,
       },
       {
         kind: 'manual_adjustment',
+        sessionDate: null,
         className: null,
         description: 'Giảm theo thỏa thuận',
         amount: -300_000,
       },
+      {
+        kind: 'session',
+        sessionDate: '2030-12-19',
+        className: 'Toán 9A',
+        description: 'Buổi 2030-12-19',
+        amount: 100_000,
+      },
     ]);
+    // Cùng ngày với màn hóa đơn của giáo viên.
+    const teacher = (await call(A.token, 'GET', `/invoices/${newest}`)).json();
+    expect(
+      teacher.lines.map((l: { sessionDate: string | null }) => l.sessionDate),
+    ).toEqual([null, null, '2030-12-19']);
   });
 
   it('phân trang con trỏ, lọc status và studentId; con không liên kết cho danh sách rỗng', async () => {

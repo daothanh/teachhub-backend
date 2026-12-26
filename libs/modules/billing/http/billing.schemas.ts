@@ -654,6 +654,10 @@ export type FamilyInvoiceList = z.infer<typeof familyInvoiceListSchema>;
 export const familyInvoiceLineSchema = z
   .object({
     kind: invoiceLineKindSchema,
+    sessionDate: z.iso.date().nullable().meta({
+      description:
+        'Ngày buổi học theo múi giờ tenant, như `InvoiceLine.sessionDate`: có với dòng `session` và dòng `prev_adjustment` do một buổi; còn lại null',
+    }),
     className: z.string().nullable(),
     description: z.string(),
     amount: signedVndSchema('Có dấu như `InvoiceLine.amount`'),

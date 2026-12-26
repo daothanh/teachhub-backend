@@ -130,11 +130,12 @@ export class FamilyInvoicesService {
       const lines = (
         await t.execute<{
           kind: FamilyInvoice['lines'][number]['kind'];
+          session_date: string | null;
           class_name: string | null;
           description: string;
           amount: string;
         }>(sql`
-          select l.kind, l.class_name, l.description, l.amount::text as amount
+          select l.kind, l.session_date::text as session_date, l.class_name, l.description, l.amount::text as amount
             from invoice_lines l join invoices i on i.tenant_id = l.tenant_id and i.id = l.invoice_id
            where i.id = ${id}::uuid
            order by l.position`)
@@ -171,6 +172,7 @@ export class FamilyInvoicesService {
         })),
         lines: lines.map((l) => ({
           kind: l.kind,
+          sessionDate: l.session_date,
           className: l.class_name,
           description: l.description,
           amount: Number(l.amount),
