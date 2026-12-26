@@ -18,6 +18,14 @@
 - `DELETE /me` của nhân sự duy nhất trong không gian thu hồi mọi lời mời phụ huynh đang chờ của không gian đó. `POST /invites/preview`, `/invites/accept`, `/invites/redeem-code` trả 410 `INVITE_INVALID` cho mọi lời mời của không gian đã xóa, kể cả không gian xóa trước bản này (trước đây link còn hạn vẫn liên kết được).
 - Migration `0047_revoke_invites_deleted_tenant` (viết tay): thay thân ba hàm `delete_account`, `preview_invite`, `redeem_invite`; không đổi chữ ký, quyền hay bảng.
 
+## Thông báo đổi lịch tới phụ huynh và học sinh (US-2.2 AC1, US-6.1; không đổi schema, không migration)
+
+- Dời, hủy, tạo buổi bù giờ tạo thông báo `schedule_changed` (trước đây worker chỉ ghi log) cho phụ huynh đã kích hoạt và tài khoản học sinh của học viên đang ở lớp, kèm push chữ chung. Payload đúng như đã khai: `{ classId, className, sessionId, change, sessionStartsAt, previousStartsAt, reason }`; mỗi người một tin dù có nhiều con cùng lớp.
+- `notificationSettings.schedule = false` có hiệu lực: không tạo thông báo, không push, không gửi bù khi bật lại.
+- Chỉ báo học viên đã vào học tính tới ngày buổi (khi dời: ngày muộn hơn giữa giờ cũ và mới).
+- Giờ yên lặng: buổi ở giờ cũ hoặc giờ mới đang diễn ra hay bắt đầu trong 24 giờ tới thì `urgency = urgent`, gửi ngay; còn lại `normal`, hoãn tới hết khung.
+- Đổi liên tiếp: mỗi lần đổi một tin; sự kiện mà buổi đã đổi tiếp trước khi worker xử lý thì bỏ qua, trừ tin khẩn vẫn gửi. Diff `openapi.json` chỉ là mô tả của ba endpoint đổi lịch.
+
 ## Chống ghi thu trùng khi số nợ trên máy đã cũ (T11a, US-7.4; chỉ thêm, không có thay đổi phá vỡ)
 
 - `POST /invoices/{id}/payments` nhận thêm `expectedRemainingAmount` (tùy chọn, số nguyên 1…100.000.000.000): số còn nợ người dùng đang thấy. Có gửi mà không khớp → 409 `CONFLICT_STALE`, không ghi gì, `details` `{ reason, status, remainingAmount }` với `reason` = `claim_pending` (hóa đơn đang `pending_confirmation`, dù số có khớp) | `remaining_changed`. Không gửi: như trước, kể cả hóa đơn `pending_confirmation` vẫn ghi được.
@@ -489,7 +497,6 @@ Gia cố webhook sau review bảo mật (migration `0030_subscription_webhook_ha
 - `external_ref` lưu `product_id` (kèm `#original_transaction_id` nếu có) khi kích hoạt; `EXPIRATION` chỉ hạ gói khi `product_id` và `original_transaction_id` (nếu có trong sự kiện) khớp kỳ đang lưu.
 - Thời gian: `event_timestamp_ms` bắt buộc cho sự kiện kích hoạt và `EXPIRATION` (thiếu → `ignored`), mốc quá 1 giờ trong tương lai → `ignored` (tránh đầu độc thứ tự), hạn > 400 ngày → `ignored`. `expiration_at_ms`/`event_timestamp_ms` ngoài [0, 01/01/2100] → 422 `VALIDATION_FAILED` kiểm trong service, không đặt `minimum`/`maximum` vào schema vì oasdiff coi là breaking (`request-property-max-decreased`).
 - Log cảnh báo không PII cho mọi lý do bỏ qua bất thường, gồm tenant lạ (`unknown_tenant`).
-
 
 Hoàn thiện vòng đời gói (Sprint 7, phần còn lại sau #194; không đổi `openapi.json`, `oasdiff breaking` sạch; không migration cho phần job và guard). Quyết định:
 

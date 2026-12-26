@@ -32,6 +32,7 @@ vi.mock('@teachhub/modules/notifications', () => ({
   PaymentClaimNotifier: class {},
   PaymentRecordedNotifier: class {},
   PaymentReminderNotifier: class {},
+  ScheduleChangedNotifier: class {},
   SubscriptionNotifier: class {},
   TaxThresholdNotifier: class {},
 }));
@@ -50,7 +51,9 @@ describe('EventsProcessor: phân loại sự kiện outbox', () => {
     const claimCreated = vi.fn().mockResolvedValue(undefined);
     const claimRejected = vi.fn().mockResolvedValue(undefined);
     const absenceReported = vi.fn().mockResolvedValue(undefined);
+    const scheduleChanged = vi.fn().mockResolvedValue(undefined);
     return {
+      scheduleChanged,
       absenceReported,
       claimCreated,
       claimRejected,
@@ -70,6 +73,7 @@ describe('EventsProcessor: phân loại sự kiện outbox', () => {
         { handle: tax } as never,
         { handleCreated: claimCreated, handleRejected: claimRejected } as never,
         { handle: absenceReported } as never,
+        { handle: scheduleChanged } as never,
       ),
     };
   };
@@ -144,16 +148,12 @@ describe('EventsProcessor: phân loại sự kiện outbox', () => {
     expect(claimCreated).not.toHaveBeenCalled();
   });
 
-  it('schedule_changed → chỉ ghi log, không gọi notifier', async () => {
-    const { p, handle } = make();
-    await p.process(
-      job('schedule_changed', {
-        eventId: 'e',
-        tenantId: 't',
-        payload: { change: 'cancelled', sessionId: 's' },
-      }),
-    );
-    expect(handle).not.toHaveBeenCalled();
+  it('schedule_changed → ScheduleChangedNotifier.handle, không đụng notifier khác', async () => {
+    const { p, scheduleChanged, absenceReported } = make();
+    const data = { eventId: 'e', tenantId: 't', payload: {} };
+    await p.process(job('schedule_changed', data));
+    expect(scheduleChanged).toHaveBeenCalledExactlyOnceWith(data);
+    expect(absenceReported).not.toHaveBeenCalled();
   });
 
   it('loại lạ → từ chối để job vào hàng failed', async () => {
