@@ -25,7 +25,7 @@
 //    nháp (không ghi), khi `adjust` (ghi) và khi phát hành; tổng nháp = max(0, Σ dòng). `issue()` (một giao dịch) khóa hóa đơn cũ
 //    còn nợ `ORDER BY id FOR UPDATE`, tính lại số dư dưới khóa, ghi `unpaid_carried` (nợ, gắn hóa đơn cũ) + `invoices.carried_amount`
 //    của hóa đơn cũ, đặt dòng `carry_over` và tổng chốt, ghi `applied_to_invoice` (đối ứng, gắn hóa đơn mới) và
-//    `oldest_due_date` = hạn cũ nhất của các hóa đơn nguồn khi số dư > 0 (tuổi nợ T11 không bị "làm mới" khi chuyển kỳ). Σ dòng ngoài carry_over = 0 (vd.
+//    `oldest_due_date` = hạn cũ nhất của các hóa đơn nguồn còn nợ sau khi trừ trả thừa ở sổ (tuổi nợ T11 không bị "làm mới" khi chuyển kỳ). Σ dòng ngoài carry_over = 0 (vd.
 //    miễn giảm 100%; nháp lưu total = 0, không chặn đóng kỳ, không tính vào thông báo bản nháp sẵn sàng): không phát hành (ZERO_AMOUNT, US-1.3 AC3), không kết chuyển. Còn lại luôn chốt: tổng = max(0, Σ dòng ngoài
 //    carry + số dư); tổng ≤ 0 (số dư đủ trả, hoặc điều chỉnh tay âm vượt phát sinh) thì hóa đơn có mã, `total = 0`, `paid`, không QR,
 //    không `invoice_issued`; `applied_to_invoice` đưa số dư sổ về min(0, tổng): ghi nợ đúng phần phát sinh được số dư trả, hoặc ghi
