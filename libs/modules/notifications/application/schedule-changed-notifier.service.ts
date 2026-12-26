@@ -32,8 +32,10 @@ export const scheduleChangedJobSchema = z.object({
  * Xử lý sự kiện outbox `schedule_changed` (US-2.2 AC1): giáo viên dời, hủy hoặc tạo buổi bù → thông báo + push cho phụ huynh đã
  * kích hoạt và tài khoản học sinh của học viên đang ở lớp. Mỗi người một tin dù có nhiều con cùng lớp; payload không có dữ liệu học viên.
  * Idempotent theo `eventId` (khóa `(recipient, dedupe_key)`), phần gửi dùng lại `AbsenceNotifier.deliver`.
- * Mỗi lần đổi là một tin; buổi đã đổi tiếp trước khi worker chạy thì bỏ sự kiện cũ, vì lần đổi sau có sự kiện riêng.
- * Giờ yên lặng (US-6.5): giờ cũ hoặc giờ mới nằm trong 24 giờ tới thì gửi ngay; còn lại do job `notify.deferred-push` gửi.
+ * Giờ yên lặng (US-6.5): buổi ở giờ cũ hoặc giờ mới đang diễn ra hay bắt đầu trong 24 giờ tới là tin khẩn, gửi ngay; còn lại do job
+ * `notify.deferred-push` gửi.
+ * Mỗi lần đổi là một tin. Buổi đã đổi tiếp trước khi worker chạy thì bỏ sự kiện cũ, trừ tin khẩn: lần đổi sau có thể không khẩn và bị
+ * hoãn, phụ huynh sẽ đưa con tới theo giờ cũ.
  */
 @Injectable()
 export class ScheduleChangedNotifier {
@@ -53,16 +55,28 @@ export class ScheduleChangedNotifier {
           class_name: string;
           settings: unknown;
           tz: string;
+          duration_ms: number;
+          stale: boolean;
         }>(sql`
-          select s.class_id, c.name as class_name, c.notification_settings as settings, t.timezone as tz
+          select s.class_id, c.name as class_name, c.notification_settings as settings, t.timezone as tz,
+                 (extract(epoch from s.ends_at - s.starts_at) * 1000)::float8 as duration_ms,
+                 s.starts_at <> ${payload.startsAt}::timestamptz
+                   or (s.status = 'cancelled') <> ${payload.change === 'cancelled'} as stale
             from sessions s
             join classes c on c.tenant_id = s.tenant_id and c.id = s.class_id
             join tenants t on t.id = s.tenant_id
-           where s.tenant_id = ${tenantId} and s.id = ${payload.sessionId}
-             and s.starts_at = ${payload.startsAt}::timestamptz
-             and (s.status = 'cancelled') = ${payload.change === 'cancelled'}`)
+           where s.tenant_id = ${tenantId} and s.id = ${payload.sessionId}`)
       ).rows[0];
       if (!s || !isEnabled(s.settings, TYPE_SCHEDULE_CHANGED)) return [];
+      const now = Date.now();
+      const urgent = [payload.startsAt, payload.previousStartsAt].some(
+        (iso) => {
+          if (!iso) return false;
+          const at = Date.parse(iso);
+          return at + s.duration_ms > now && at <= now + URGENT_WITHIN_MS;
+        },
+      );
+      if (s.stale && !urgent) return [];
 
       const recipients = (
         await tx.execute<{ user_id: string; membership_id: string }>(sql`
@@ -70,6 +84,7 @@ export class ScheduleChangedNotifier {
             select st.id from enrollments e
             join students st on st.tenant_id = e.tenant_id and st.id = e.student_id and st.status <> 'left'
             where e.tenant_id = ${tenantId} and e.class_id = ${s.class_id} and e.left_on is null
+              and e.joined_on <= (greatest(${payload.startsAt}::timestamptz, ${payload.previousStartsAt}::timestamptz) at time zone ${s.tz})::date
           )
           select distinct on (user_id) user_id, membership_id from (
             select m.user_id, m.id as membership_id, m.role
@@ -97,11 +112,6 @@ export class ScheduleChangedNotifier {
             : null,
         reason: payload.reason,
       };
-      const now = Date.now();
-      const urgent = [payload.startsAt, payload.previousStartsAt].some((at) => {
-        const ms = at ? Date.parse(at) - now : -1;
-        return ms >= 0 && ms <= URGENT_WITHIN_MS;
-      });
       const until = urgent ? null : await quietUntilFor(tx, tenantId);
       const out: Pending[] = [];
       for (const r of recipients) {

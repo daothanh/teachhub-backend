@@ -32,7 +32,7 @@ import { OUTBOX_QUEUE_DEFAULT } from '../outbox/outbox-policy.js';
 
 /**
  * Consumer duy nhất của hàng đợi `events` (một hàng đợi chỉ nên có một processor), phân loại theo tên sự kiện:
- * `billing_drafts_ready` (S5-BE-05) → thông báo + push giáo viên; `invoice_issued` (S5-BE-07) → thông báo + push + email phụ huynh; `payment_recorded` (S6-BE-02) → biên nhận push + email phụ huynh; `payment_reminder` (S6-BE-04) → nhắc nợ push + email phụ huynh; `payment_claim_created` / `payment_claim_rejected` (S8-BE-claims, US-7.7) → thông báo + push giáo viên / phụ huynh đã báo; `student_absence_reported` (US-3.4) → thông báo + push giáo viên; `subscription_expiring` (nhắc gia hạn) và `subscription_activated` (Pro kích hoạt) → thông báo + push chủ tenant; `tax_threshold_alert` (S8, US-9.5) → thông báo + push chủ tenant; `schedule_changed` (S4-BE-07) → thông báo + push phụ huynh và học sinh của lớp.
+ * `billing_drafts_ready` (S5-BE-05) → thông báo + push giáo viên; `invoice_issued` (S5-BE-07) → thông báo + push + email phụ huynh; `payment_recorded` (S6-BE-02) → biên nhận push + email phụ huynh; `payment_reminder` (S6-BE-04) → nhắc nợ push + email phụ huynh; `payment_claim_created` / `payment_claim_rejected` (S8-BE-claims, US-7.7) → thông báo + push giáo viên / phụ huynh đã báo; `student_absence_reported` (US-3.4) → thông báo + push giáo viên; `subscription_expiring` (nhắc gia hạn) và `subscription_activated` (Pro kích hoạt) → thông báo + push chủ tenant; `tax_threshold_alert` (S8, US-9.5) → thông báo + push chủ tenant; `schedule_changed` (US-2.2) → thông báo + push phụ huynh và học sinh của lớp (chỉ job cũ, xem `UrgentProcessor`).
  */
 @Processor(OUTBOX_QUEUE_DEFAULT)
 @Injectable()
@@ -76,6 +76,7 @@ export class EventsProcessor extends WorkerHost {
       return this.subscription.handleActivated(job.data);
     if (job.name === TAX_THRESHOLD_ALERT)
       return this.taxThreshold.handle(job.data);
+    // `schedule_changed` nay đi hàng `urgent`; nhánh này xử lý job bản cũ đã đẩy vào `events`.
     if (job.name === SCHEDULE_CHANGED)
       return this.scheduleChanged.handle(job.data);
     // Loại khác chưa có consumer: ném lỗi để job giữ lại ở hàng `failed`, không bị nuốt im lặng.

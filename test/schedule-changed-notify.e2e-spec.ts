@@ -109,7 +109,7 @@ describe('schedule_changed: thông báo cho phụ huynh và học sinh của l�
   const mkStudent = async (
     who: Who,
     classId: string,
-    opts: { status?: string; leftOn?: string } = {},
+    opts: { status?: string; leftOn?: string; joinedOn?: string } = {},
   ) => {
     const id = randomUUID();
     await q(
@@ -117,8 +117,15 @@ describe('schedule_changed: thông báo cho phụ huynh và học sinh của l�
       [id, who.tenantId, opts.status ?? 'active'],
     );
     await q(
-      `insert into enrollments (id, tenant_id, class_id, student_id, joined_on, left_on) values ($1, $2, $3, $4, '2026-01-01', $5)`,
-      [randomUUID(), who.tenantId, classId, id, opts.leftOn ?? null],
+      `insert into enrollments (id, tenant_id, class_id, student_id, joined_on, left_on) values ($1, $2, $3, $4, $5, $6)`,
+      [
+        randomUUID(),
+        who.tenantId,
+        classId,
+        id,
+        opts.joinedOn ?? '2026-01-01',
+        opts.leftOn ?? null,
+      ],
     );
     return id;
   };
@@ -158,9 +165,10 @@ describe('schedule_changed: thông báo cho phụ huynh và học sinh của l�
     action: 'reschedule' | 'cancel' | 'makeup',
     sessionId: string,
     body: object = {},
+    who = A,
   ): Promise<Job> => {
     const res = await call(
-      A.token,
+      who.token,
       'POST',
       `/sessions/${sessionId}/${action}`,
       body,
@@ -173,6 +181,17 @@ describe('schedule_changed: thông báo cho phụ huynh và học sinh của l�
     );
     return { eventId: e.id, tenantId: e.tenant_id, payload: e.payload };
   };
+  const setQuiet = (who: Who, start: string, end: string) =>
+    q(
+      `update tenants set settings = jsonb_set(settings, '{quietHours}', $2::jsonb) where id = $1`,
+      [who.tenantId, JSON.stringify({ start, end })],
+    );
+  /** Khung yên lặng của tenant phủ quanh bây giờ. */
+  const quietNow = (who: Who, tz = TZ) => {
+    const hhmm = (h: number) => formatInZone(inHours(h), tz).slice(11, 16);
+    return setQuiet(who, hhmm(-1), hhmm(1));
+  };
+  const quietOff = (who: Who) => setQuiet(who, '03:00', '03:01');
   const inbox = (userId: string) =>
     q(
       `select n.type, n.urgency, n.payload, n.tenant_id, n.send_after > n.created_at as deferred,
@@ -358,13 +377,7 @@ describe('schedule_changed: thông báo cho phụ huynh và học sinh của l�
   });
 
   it('giờ yên lặng (US-6.5): đổi lịch trong 24 giờ tới gửi ngay và khẩn, kể cả dời buổi tối nay sang tuần sau; xa hơn thì hoãn', async () => {
-    const hhmm = (h: number) => local(inHours(h)).slice(11, 16);
-    const setQuiet = (start: string, end: string) =>
-      q(
-        `update tenants set settings = jsonb_set(settings, '{quietHours}', $2::jsonb) where id = $1`,
-        [A.tenantId, JSON.stringify({ start, end })],
-      );
-    await setQuiet(hhmm(-1), hhmm(1));
+    await quietNow(A);
     try {
       const soon = await world(inHours(5));
       await notifier.handle(
@@ -391,8 +404,113 @@ describe('schedule_changed: thông báo cho phụ huynh và học sinh của l�
       ]);
       expect(sent).toHaveLength(2);
     } finally {
-      await setQuiet('03:00', '03:01');
+      await quietOff(A);
     }
+  });
+
+  it.each(['reschedule', 'cancel'] as const)(
+    'giờ yên lặng: dời buổi trong 24 giờ tới rồi %s tiếp trước khi worker chạy → tin khẩn đầu vẫn gửi ngay, kể cả sau lỗi push tạm',
+    async (next) => {
+      await quietNow(A);
+      try {
+        const w = await world(inHours(8));
+        const e1 = await change('reschedule', w.sessionId, {
+          startsAt: inHours(72).toISOString(),
+        });
+        const e2 = await change(
+          next,
+          w.sessionId,
+          next === 'reschedule' ? { startsAt: inHours(96).toISOString() } : {},
+        );
+        pushOk = false;
+        await expect(notifier.handle(e1)).rejects.toThrow('lỗi tạm');
+        pushOk = true;
+        await notifier.handle(e1);
+        await notifier.handle(e2);
+        expect(await inbox(w.parent)).toMatchObject([
+          { urgency: 'urgent', deferred: false, push: 'sent' },
+          { urgency: 'normal', deferred: true, push: null },
+        ]);
+        expect(sent).toHaveLength(1);
+      } finally {
+        await quietOff(A);
+      }
+    },
+  );
+
+  it('hủy buổi đang diễn ra là tin khẩn; buổi đã kết thúc thì không', async () => {
+    await quietNow(A);
+    try {
+      const running = await world(inHours(-1)); // dài 90 phút
+      await notifier.handle(await change('cancel', running.sessionId));
+      expect(await inbox(running.parent)).toMatchObject([
+        { urgency: 'urgent', deferred: false },
+      ]);
+      const over = await world(inHours(-3));
+      await notifier.handle(await change('cancel', over.sessionId));
+      expect(await inbox(over.parent)).toMatchObject([
+        { urgency: 'normal', deferred: true },
+      ]);
+    } finally {
+      await quietOff(A);
+    }
+  });
+
+  it('học viên chưa vào học lúc buổi diễn ra thì không báo; dời thì so với ngày muộn hơn giữa giờ cũ và mới', async () => {
+    const w = await world(inHours(72));
+    const joins = async (h: number) => {
+      const parent = await mkUser('parent');
+      const s = await mkStudent(A, w.classId, {
+        joinedOn: local(inHours(h)).slice(0, 10),
+      });
+      await link(A, s, parent);
+      return parent;
+    };
+    const between = await joins(120); // sau giờ cũ, trước giờ mới
+    const later = await joins(240);
+    const count = async (u: string) => (await inbox(u)).length;
+
+    await notifier.handle(
+      await change('reschedule', w.sessionId, {
+        startsAt: inHours(168).toISOString(),
+      }),
+    );
+    expect([await count(between), await count(later)]).toEqual([1, 0]);
+    // Dời về sớm: người vào học trước giờ cũ vẫn cần biết.
+    await notifier.handle(
+      await change('reschedule', w.sessionId, {
+        startsAt: inHours(72).toISOString(),
+      }),
+    );
+    expect([await count(between), await count(later)]).toEqual([2, 0]);
+    await notifier.handle(await change('cancel', w.sessionId));
+    expect([await count(between), await count(later)]).toEqual([2, 0]);
+  });
+
+  it('tenant múi giờ khác VN: giờ trong payload, ngày vào học và giờ yên lặng theo múi giờ tenant', async () => {
+    const tz = 'America/New_York';
+    const s = await seedTenant(t.worker);
+    const C = { ...s, token: await t.tokenFor(s.userId) };
+    await q(`update tenants set timezone = $2 where id = $1`, [C.tenantId, tz]);
+    // 02:00 UTC: ở New York còn là tối hôm trước, ở VN đã sang ngày.
+    const utcDay = inHours(96).toISOString().slice(0, 10);
+    const startsAt = new Date(`${utcDay}T02:00:00Z`);
+    const classId = await mkClass(C);
+    const sessionId = await mkSession(C, classId, startsAt);
+    const parent = await mkUser('parent');
+    await link(C, await mkStudent(C, classId), parent);
+    const nextDay = await mkUser('parent');
+    await link(C, await mkStudent(C, classId, { joinedOn: utcDay }), nextDay);
+    await quietNow(C, tz);
+    await notifier.handle(await change('cancel', sessionId, {}, C));
+    expect(await inbox(parent)).toMatchObject([
+      {
+        payload: { sessionStartsAt: formatInZone(startsAt, tz) },
+        urgency: 'normal',
+        deferred: true,
+      },
+    ]);
+    expect(await inbox(nextDay)).toEqual([]);
   });
 
   it('chéo tenant: phụ huynh của tenant B không nhận; sự kiện mang tenantId sai không tạo gì', async () => {

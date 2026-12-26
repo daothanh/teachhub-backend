@@ -6,8 +6,9 @@
 
 - Dời, hủy, tạo buổi bù giờ tạo thông báo `schedule_changed` (trước đây worker chỉ ghi log) cho phụ huynh đã kích hoạt và tài khoản học sinh của học viên đang ở lớp, kèm push chữ chung. Payload đúng như đã khai: `{ classId, className, sessionId, change, sessionStartsAt, previousStartsAt, reason }`; mỗi người một tin dù có nhiều con cùng lớp.
 - `notificationSettings.schedule = false` có hiệu lực: không tạo thông báo, không push, không gửi bù khi bật lại.
-- Giờ yên lặng: giờ cũ hoặc giờ mới của buổi nằm trong 24 giờ tới thì `urgency = urgent`, gửi ngay; còn lại `normal`, hoãn tới hết khung.
-- Đổi liên tiếp: mỗi lần đổi một tin; sự kiện mà buổi đã đổi tiếp trước khi worker xử lý thì bỏ qua. Diff `openapi.json` chỉ là mô tả của ba endpoint đổi lịch.
+- Chỉ báo học viên đã vào học tính tới ngày buổi (khi dời: ngày muộn hơn giữa giờ cũ và mới).
+- Giờ yên lặng: buổi ở giờ cũ hoặc giờ mới đang diễn ra hay bắt đầu trong 24 giờ tới thì `urgency = urgent`, gửi ngay; còn lại `normal`, hoãn tới hết khung.
+- Đổi liên tiếp: mỗi lần đổi một tin; sự kiện mà buổi đã đổi tiếp trước khi worker xử lý thì bỏ qua, trừ tin khẩn vẫn gửi. Diff `openapi.json` chỉ là mô tả của ba endpoint đổi lịch.
 
 ## Chống ghi thu trùng khi số nợ trên máy đã cũ (T11a, US-7.4; chỉ thêm, không có thay đổi phá vỡ)
 
