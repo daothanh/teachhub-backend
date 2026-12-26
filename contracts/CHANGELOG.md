@@ -9,6 +9,13 @@
 - Giờ yên lặng: giờ cũ hoặc giờ mới của buổi nằm trong 24 giờ tới thì `urgency = urgent`, gửi ngay; còn lại `normal`, hoãn tới hết khung.
 - Đổi liên tiếp: mỗi lần đổi một tin; sự kiện mà buổi đã đổi tiếp trước khi worker xử lý thì bỏ qua. Diff `openapi.json` chỉ là mô tả của ba endpoint đổi lịch.
 
+## Chống ghi thu trùng khi số nợ trên máy đã cũ (T11a, US-7.4; chỉ thêm, không có thay đổi phá vỡ)
+
+- `POST /invoices/{id}/payments` nhận thêm `expectedRemainingAmount` (tùy chọn, số nguyên 1…100.000.000.000): số còn nợ người dùng đang thấy. Có gửi mà không khớp → 409 `CONFLICT_STALE`, không ghi gì, `details` `{ reason, status, remainingAmount }` với `reason` = `claim_pending` (hóa đơn đang `pending_confirmation`, dù số có khớp) | `remaining_changed`. Không gửi: như trước, kể cả hóa đơn `pending_confirmation` vẫn ghi được.
+- 409 `INVOICE_NOT_PAYABLE` của endpoint này thêm `details` `{ status, remainingAmount }` (`remainingAmount` luôn 0), có hay không gửi trường. Khi duyệt báo chuyển khoản (`POST /payment-claims/{id}/resolve`) cũng có `details` này.
+- Trường mới là một phần nội dung của `Idempotency-Key`: gửi lại phải giữ nguyên giá trị cũ. Khóa đã thành công trả lại kết quả cũ dù số nợ đã đổi.
+- Server bản cũ bỏ qua trường này và vẫn ghi: deploy backend trước app. Không migration.
+
 ## Hủy hóa đơn kèm bản nháp thay thế (issue #239, US-7.3 AC4; chỉ thêm, không có thay đổi phá vỡ)
 
 - `POST /invoices/{id}/void` với `createReplacementDraft = true` (trước đây 422) hủy hóa đơn và tạo bản nháp thay thế cho cùng kỳ trong một giao dịch: tính lại theo điểm danh, ghi danh, học phí hiện tại; không chép giảm trừ, phụ thu; chỉ khi đó là kỳ mới nhất của tenant. Phản hồi trả id ở `replacementInvoiceId`; gọi lại trên hóa đơn đã hủy cũng trả id này (có hay không cờ). Không cờ: chỉ hủy như trước.
